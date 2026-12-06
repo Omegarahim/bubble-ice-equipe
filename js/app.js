@@ -52,6 +52,7 @@ const ICON = {
   demandes: '<path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h5"/>',
   equipe: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.4 0 4 1.5 4.6 4"/>',
 };
+ICON.settings = `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>`;
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
 const LOGO = `<img src="icons/logo.png" alt="" width="34" height="34" style="border-radius:50%">`;
 
@@ -90,14 +91,14 @@ function renderShell() {
     <header class="top">
       <div class="brand">${LOGO}<span>Bubble Ice</span></div>
       <div class="who"><b>${esc(me.prenom)}</b>${esc(ROLE[me.role])}${me.role === "patron" ? "" : " · " + esc(siteName(me.site_id))}</div>
-      <button class="btn ghost small" id="logout">Déconnexion</button>
+      <button class="iconbtn" id="settings" aria-label="Paramètres" title="Paramètres">${icon("settings")}</button>
       ${switcher ? `<div style="flex-basis:100%">${switcher}</div>` : ""}
     </header>
     <nav class="tabs" aria-label="Sections">${tabsFor().map(([k, l]) =>
       `<a href="#${k}" data-tab="${k}">${icon(k)}<span>${l}</span><span class="dot" data-dot="${k}" hidden></span></a>`).join("")}</nav>
     <main id="main"></main>
   </div>`;
-  document.getElementById("logout").onclick = async () => { await pushOff(); await api.logout(); location.hash = ""; location.reload(); };
+  document.getElementById("settings").onclick = settingsSheet;
   document.getElementById("sites")?.addEventListener("click", (e) => {
     const b = e.target.closest("[data-site]"); if (!b) return;
     siteFilter = b.dataset.site || null;
@@ -300,11 +301,14 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 let pushOn = false; // abonnement actif sur ce téléphone
+// Coupé volontairement dans les Paramètres : on ne réabonne pas tout seul au démarrage.
+const pushCut = { get: () => { try { return localStorage.getItem("bubble-push-off") === "1"; } catch { return false; } },
+  set: (v) => { try { v ? localStorage.setItem("bubble-push-off", "1") : localStorage.removeItem("bubble-push-off"); } catch {} } };
 function b64u(s) { const p = "=".repeat((4 - (s.length % 4)) % 4); const r = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(r, (c) => c.charCodeAt(0)); }
 async function swReady() { return Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error("Ouvre l'appli depuis son adresse pour activer les notifications")), 8000))]); }
 // Au démarrage : si les notifications sont déjà autorisées, on relie ce téléphone à la personne connectée.
 async function pushRefresh() {
-  if (api.demo || !pushSupported() || Notification.permission !== "granted") return;
+  if (api.demo || !pushSupported() || Notification.permission !== "granted" || pushCut.get()) return;
   try {
     const reg = await swReady();
     let sub = await reg.pushManager.getSubscription();
@@ -324,6 +328,7 @@ async function enablePush() {
     const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(await api.pushKey()) });
     await api.savePush(sub.toJSON());
   }, "Notifications activées");
+  pushCut.set(false);
   pushOn = true; render();
 }
 // À la déconnexion : ce téléphone ne reçoit plus les notifications de cette personne.
@@ -336,12 +341,43 @@ async function pushOff() {
   } catch {}
 }
 function pushCard() {
-  if (pushOn || (pushSupported() && Notification.permission === "granted" && !api.demo)) return "";
+  if (pushOn || pushCut.get() || (pushSupported() && Notification.permission === "granted" && !api.demo)) return "";
   const what = isMgr() ? "les nouvelles demandes, congés, arrêts maladie et réponses de remplacement" : "tes messages, les demandes de remplacement et les réponses à tes demandes";
   const ios = isIOS && !standalone() ? `<p class="mute">Sur iPhone, ajoute d'abord l'appli à l'écran d'accueil, puis ouvre-la depuis l'icône.</p>` : "";
   const denied = pushSupported() && Notification.permission === "denied" ? `<p class="mute">Elles sont bloquées sur ce téléphone : autorise-les dans Réglages → Notifications.</p>` : "";
   return `<section class="card" data-pushcard><h3>Recevoir les notifications</h3><p>Sois prévenu·e sur ton téléphone, même appli fermée : ${what}.</p>${ios}${denied}
     <button class="btn" data-act="notif">Activer les notifications</button></section>`;
+}
+
+/* ---------------- Paramètres ---------------- */
+const THEMES = [["auto", "Auto"], ["light", "Clair"], ["dark", "Sombre"]];
+function getTheme() { try { return localStorage.getItem("bubble-theme") || "auto"; } catch { return "auto"; } }
+function setTheme(t) {
+  try { localStorage.setItem("bubble-theme", t); } catch {}
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+}
+function settingsSheet() {
+  const t = getTheme();
+  const granted = pushSupported() && Notification.permission === "granted";
+  const notif = api.demo ? `<p class="mute">Les notifications marchent dans la vraie appli, pas dans la démo.</p>`
+    : pushOn || (granted && !pushCut.get()) ? `<p>${tag(["Activées sur ce téléphone", "ok"])}</p><button class="btn ghost small" data-pushoff>Couper sur ce téléphone</button>`
+    : `<p class="mute">Pour être prévenu·e même appli fermée.</p><button class="btn small" data-pushon>Activer les notifications</button>`;
+  openSheet(`<div class="settings"><div class="row between"><h2>Paramètres</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <div class="group"><h3>Mon compte</h3><p><b>${esc(me.prenom)}${me.nom ? " " + esc(me.nom) : ""}</b> · ${esc(ROLE[me.role])}${me.role === "patron" ? "" : " · " + esc(siteName(me.site_id))}<br>
+      <span class="mute">Code : <code>${esc(me.code || "")}</code></span></p></div>
+    <div class="group"><h3>Apparence</h3>
+      <div class="seg" role="group" aria-label="Apparence">${THEMES.map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${k === t}">${l}</button>`).join("")}</div>
+      <p class="mute">Auto suit le thème de ton téléphone (clair le jour, sombre le soir si tu l'as réglé ainsi).</p></div>
+    <div class="group"><h3>Notifications</h3>${notif}</div>
+    <button class="btn logout" data-logout>Déconnexion</button></div>`, (p) => {
+    p.querySelectorAll("[data-theme-set]").forEach((b) => (b.onclick = () => {
+      setTheme(b.dataset.themeSet);
+      p.querySelectorAll("[data-theme-set]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    }));
+    p.querySelector("[data-pushon]")?.addEventListener("click", async () => { closeSheet(); await enablePush(); settingsSheet(); });
+    p.querySelector("[data-pushoff]")?.addEventListener("click", async () => { await pushOff(); pushOn = false; pushCut.set(true); closeSheet(); toast("Notifications coupées sur ce téléphone"); render(); });
+    p.querySelector("[data-logout]").onclick = async () => { await pushOff(); await api.logout(); location.hash = ""; location.reload(); };
+  });
 }
 
 function installHint() {
@@ -957,7 +993,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.16"; // garder identique à version.json
+const APP_VERSION = "2026-12-06.17"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
