@@ -9,7 +9,7 @@ const $sheet = document.getElementById("sheet");
 const $toast = document.getElementById("toast");
 
 let api, me, sites = [], people = [], siteFilter = null, unread = 0, pending = 0, view = "accueil";
-const state = { week: mondayOf(new Date()), tsDate: today(), tsMode: "jour", month: today().slice(0, 7), msgTab: "envoyer", dmTab: "traiter" };
+const state = { extra: {}, week: mondayOf(new Date()), tsDate: today(), tsMode: "jour", month: today().slice(0, 7), msgTab: "envoyer", dmTab: "traiter" };
 
 const ROLE = { patron: "Patron", responsable: "Responsable", employe: "Employé·e" };
 const CAT = { materiel: "Matériel", tenue: "Tenue / t-shirt", probleme: "Problème", autre: "Autre" };
@@ -385,7 +385,9 @@ async function viewHeures(main) {
 
 async function heuresEquipe(main, seg, nav) {
   const site = curSite(), d = state.tsDate;
-  const [ts, sh] = await Promise.all([api.timesheets(site, d), api.shifts(site, d, d)]);
+  const [tsAll, sh] = await Promise.all([api.timesheets(null, d), api.shifts(site, d, d)]);
+  // Une personne venue en renfort garde sa feuille dans sa boutique : on la retrouve par la personne.
+  const ts = tsAll.filter((t) => !site || t.site_id === site || sh.some((s) => s.user_id === t.user_id));
   const ids = [...new Set([...ts.map((t) => t.user_id), ...sh.map((s) => s.user_id)])];
   const rows = ids.map((id) => ({ id, t: ts.find((x) => x.user_id === id), s: sh.find((x) => x.user_id === id) }))
     .sort((a, b) => (a.s?.debut || "99").localeCompare(b.s?.debut || "99"));
@@ -457,26 +459,55 @@ async function viewPlanning(main) {
     main.innerHTML = `${head}<p class="mute">Ton planning personnel · ${dur(tot)} prévues cette semaine. Toi seul·e le vois.</p>
       <section class="week">${days.map((d) => { const s = sh.find((x) => x.work_date === d), a = absOn(me.id, d);
         return `<div class="day${d === today() ? " today" : ""}"><div class="d">${esc(shortDate(d).split(" ")[0])}<small>${esc(shortDate(d).split(" ").slice(1).join(" "))}</small></div>
-        <div>${a ? `<div class="shift">${tag([ABT[a.type], "no"])}</div>` : s ? `<div class="shift"><b>${hm(s.debut)} → ${hm(s.fin)}</b><span class="mute">${esc(s.poste || "")} · ${dur(shiftMinutes(s))}</span></div>` : `<span class="mute">Repos</span>`}</div></div>`; }).join("")}
+        <div>${a ? `<div class="shift">${tag([ABT[a.type], "no"])}</div>` : s ? `<div class="shift"><b>${hm(s.debut)} → ${hm(s.fin)}</b><span class="mute">${s.site_id !== me.site_id ? "à " + esc(siteName(s.site_id)) + " · " : ""}${esc(s.poste || "")} · ${dur(shiftMinutes(s))}</span></div>` : `<span class="mute">Repos</span>`}</div></div>`; }).join("")}
       </section>`;
     return actions(main, { wk });
   }
 
   const site = curSite();
-  const sh = await api.shifts(site, from, to);
+  const sh = await api.shifts(null, from, to); // toutes les boutiques gérées : pour voir qui travaille ailleurs
   const list = site ? [site] : sites.map((s) => s.id);
+  const order = { patron: 0, responsable: 1, employe: 2 };
+  // Lignes d'une boutique : son équipe, le patron (il peut travailler partout),
+  // toute personne déjà au planning de cette boutique cette semaine, et celles ajoutées à la main.
+  const rowsFor = (sid) => {
+    const ids = new Set(people.filter((p) => p.actif && (p.site_id === sid || p.role === "patron")).map((p) => p.id));
+    sh.filter((x) => x.site_id === sid).forEach((x) => ids.add(x.user_id));
+    (state.extra[sid] || []).forEach((id) => ids.add(id));
+    return [...ids].map(person).filter(Boolean)
+      .sort((a, b) => (a.site_id === sid ? 0 : 1) - (b.site_id === sid ? 0 : 1) || order[a.role] - order[b.role] || a.prenom.localeCompare(b.prenom));
+  };
+  const others = (sid) => people.filter((p) => p.actif && !rowsFor(sid).some((r) => r.id === p.id));
   main.innerHTML = `${head}<p class="mute">Touchez une case pour ajouter ou modifier un créneau. Chaque employé ne voit que le sien.</p>
-    ${list.map((sid) => { const ppl = people.filter((p) => p.site_id === sid && p.actif);
-      return `<section class="list"><div class="row between"><h2>${esc(siteName(sid))}</h2><button class="btn ghost small" data-act="copyweek" data-s="${sid}">Recopier la semaine précédente</button></div>
+    ${list.map((sid) => { const ppl = rowsFor(sid);
+      return `<section class="list"><div class="row between"><h2>${esc(siteName(sid))}</h2><div class="row">
+        ${others(sid).length ? `<button class="btn mint small" data-act="addrow" data-s="${sid}">+ Ajouter une personne</button>` : ""}
+        <button class="btn ghost small" data-act="copyweek" data-s="${sid}">Recopier la semaine précédente</button></div></div>
       <div class="scroll"><table class="grid"><thead><tr><th>Personne</th>${days.map((d) => `<th class="${d === today() ? "today" : ""}">${esc(shortDate(d))}</th>`).join("")}<th>Total</th></tr></thead><tbody>
-      ${ppl.map((p) => `<tr><td>${esc(p.prenom)}</td>${days.map((d) => { const s = sh.find((x) => x.user_id === p.id && x.work_date === d), a = absOn(p.id, d);
-          return `<td><button class="cell ${a ? "off" : s ? "on" : ""}" data-act="cell" data-u="${p.id}" data-d="${d}">${a ? esc(ABT[a.type]) : s ? `${hm(s.debut)}–${hm(s.fin)}` : "+"}</button></td>`; }).join("")}
-        <td class="num">${(sh.filter((x) => x.user_id === p.id).reduce((t, x) => t + shiftMinutes(x), 0) / 60).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} h</td></tr>`).join("")}
+      ${ppl.map((p) => `<tr><td>${esc(p.prenom)}${p.site_id !== sid ? `<br><span class="mute">${p.role === "patron" ? "patron" : esc(siteName(p.site_id))}</span>` : ""}</td>${days.map((d) => {
+          const s = sh.find((x) => x.user_id === p.id && x.work_date === d), a = absOn(p.id, d);
+          if (a) return `<td><button class="cell off" data-act="cell" data-u="${p.id}" data-d="${d}" data-s="${sid}">${esc(ABT[a.type])}</button></td>`;
+          if (s && s.site_id !== sid) return `<td><button class="cell" data-act="cell" data-u="${p.id}" data-d="${d}" data-s="${sid}" title="Travaille ce jour-là à ${esc(siteName(s.site_id))}">${esc(siteName(s.site_id))}</button></td>`;
+          return `<td><button class="cell ${s ? "on" : ""}" data-act="cell" data-u="${p.id}" data-d="${d}" data-s="${sid}">${s ? `${hm(s.debut)}–${hm(s.fin)}` : "+"}</button></td>`; }).join("")}
+        <td class="num">${(sh.filter((x) => x.user_id === p.id && x.site_id === sid).reduce((t, x) => t + shiftMinutes(x), 0) / 60).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} h</td></tr>`).join("")}
       <tr><td class="mute">En poste</td>${days.map((d) => `<td class="mute">${sh.filter((x) => x.site_id === sid && x.work_date === d).length}</td>`).join("")}<td></td></tr>
       </tbody></table></div></section>`; }).join("")}`;
   actions(main, {
     wk,
-    cell: (b) => shiftSheet(b.dataset.u, b.dataset.d, sh.find((x) => x.user_id === b.dataset.u && x.work_date === b.dataset.d)),
+    cell: (b) => shiftSheet(b.dataset.u, b.dataset.d, b.dataset.s, sh.find((x) => x.user_id === b.dataset.u && x.work_date === b.dataset.d)),
+    addrow: (b) => {
+      const sid = b.dataset.s, cand = others(sid);
+      openSheet(`<div class="row between"><h2>Ajouter au planning de ${esc(siteName(sid))}</h2><button class="btn ghost small" data-close>Fermer</button></div>
+        <p class="mute">Pour faire venir quelqu'un d'une autre boutique en renfort. Ses créneaux ici comptent pour ${esc(siteName(sid))}.</p>
+        <form id="xf" class="list"><label class="f">Personne<select name="u">${cand.map((p) => `<option value="${p.id}">${esc(p.prenom)}${p.nom ? " " + esc(p.nom) : ""} · ${esc(siteName(p.site_id))}</option>`).join("")}</select></label>
+        <button class="btn">Ajouter la ligne</button></form>`, (panel) => {
+        panel.querySelector("#xf").onsubmit = (e) => {
+          e.preventDefault();
+          (state.extra[sid] ||= []).push(formData(e.target).u);
+          closeSheet(); render(); toast("Ligne ajoutée : touche une case pour lui donner un créneau");
+        };
+      });
+    },
     copyweek: async (b) => {
       const prev = await api.shifts(b.dataset.s, ymd(addDays(state.week, -7)), ymd(addDays(state.week, -1)));
       let n = 0;
@@ -490,9 +521,11 @@ async function viewPlanning(main) {
   });
 }
 
-function shiftSheet(uid, d, s) {
+function shiftSheet(uid, d, sid, s) {
   const p = person(uid);
+  const elsewhere = s && s.site_id !== sid;
   openSheet(`<div class="row between"><h2>${esc(p.prenom)} · ${esc(shortDate(d))}</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <p class="mute">Boutique : <b>${esc(siteName(sid))}</b>${elsewhere ? ` · ${tag([`déjà prévu·e à ${siteName(s.site_id)} ce jour-là`, "wait"])} Enregistrer ici déplace ce créneau vers ${esc(siteName(sid))}.` : ""}</p>
     <form id="sf" class="list">
       <div class="chips">${SLOTS.map(([a, b]) => `<button type="button" class="chip add" data-slot="${a}|${b}">${a}–${b}</button>`).join("")}</div>
       <div class="grid2"><label class="f">Début<input type="time" name="debut" value="${hm(s?.debut) || "11:00"}" required></label>
@@ -502,7 +535,7 @@ function shiftSheet(uid, d, s) {
     </form>`, (panel) => {
     const f = panel.querySelector("#sf");
     panel.querySelectorAll("[data-slot]").forEach((b) => (b.onclick = () => { const [a, c] = b.dataset.slot.split("|"); f.debut.value = a; f.fin.value = c; }));
-    f.onsubmit = async (e) => { e.preventDefault(); await run(() => api.saveShift({ user_id: uid, site_id: p.site_id, work_date: d, ...formData(f) }), "Planning mis à jour"); closeSheet(); render(); };
+    f.onsubmit = async (e) => { e.preventDefault(); await run(() => api.saveShift({ user_id: uid, site_id: sid, work_date: d, ...formData(f) }), "Planning mis à jour"); closeSheet(); render(); };
     panel.querySelector("#del")?.addEventListener("click", async () => { await run(() => api.deleteShift(s.id), "Créneau retiré"); closeSheet(); render(); });
   });
 }
