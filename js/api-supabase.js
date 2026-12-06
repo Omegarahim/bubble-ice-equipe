@@ -71,7 +71,11 @@ class SupabaseApi {
     if (site) q = q.eq("site_id", site);
     return ok(await q);
   }
-  async saveShift(row) { const { id, ...r } = row; ok(await this.sb.from("shifts").upsert(r, { onConflict: "user_id,work_date" })); }
+  async saveShift(row) {
+    const { id, ...r } = row;
+    if (id) ok(await this.sb.from("shifts").update(r).eq("id", id));
+    else ok(await this.sb.from("shifts").insert(r));
+  }
   async deleteShift(id) { ok(await this.sb.from("shifts").delete().eq("id", id)); }
 
   async inbox() {

@@ -81,9 +81,11 @@ create table if not exists public.shifts (
   work_date   date not null,
   debut       time not null,
   fin         time not null,
-  poste       text not null default '',
-  unique (user_id, work_date)
+  poste       text not null default ''
 );
+-- plusieurs créneaux possibles le même jour (ex. Roubaix 13h-16h puis Lille 20h-minuit)
+create unique index if not exists shifts_user_date_debut on public.shifts (user_id, work_date, debut);
+create index if not exists shifts_site_date on public.shifts (site_id, work_date);
 
 -- ---------- Messages / notifications ----------------------------------
 create table if not exists public.messages (

@@ -119,9 +119,9 @@ export class DemoApi {
   async myShifts(from, to) { return this.db.shifts.filter((s) => s.user_id === this.me.id && s.work_date >= from && s.work_date <= to); }
   async shifts(site, from, to) { return this.db.shifts.filter((s) => this.manages(s.site_id) && (!site || s.site_id === site) && s.work_date >= from && s.work_date <= to); }
   async saveShift(row) {
-    this.guard(this.managesUser(row.user_id));
-    const ex = this.db.shifts.find((s) => s.user_id === row.user_id && s.work_date === row.work_date);
-    if (ex) Object.assign(ex, row); else this.db.shifts.push({ id: uid(), ...row });
+    this.guard(this.managesUser(row.user_id) && this.manages(row.site_id));
+    const ex = row.id && this.db.shifts.find((s) => s.id === row.id);
+    if (ex) Object.assign(ex, row); else this.db.shifts.push({ ...row, id: uid() });
     this.save();
   }
   async deleteShift(id) { const s = this.db.shifts.find((x) => x.id === id); this.guard(s && this.manages(s.site_id)); this.db.shifts = this.db.shifts.filter((x) => x.id !== id); this.save(); }
