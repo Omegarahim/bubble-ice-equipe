@@ -10,7 +10,7 @@ const $sheet = document.getElementById("sheet");
 const $toast = document.getElementById("toast");
 
 let api, me, sites = [], people = [], directory = [], siteFilter = null, unread = 0, pending = 0, view = "accueil";
-const state = { tsSite: null, extra: {}, week: mondayOf(new Date()), tsDate: today(), tsMode: "jour", month: today().slice(0, 7), msgTab: "envoyer", dmTab: "traiter" };
+const state = { tsSite: null, extra: {}, week: mondayOf(new Date()), tsDate: today(), tsMode: "jour", month: today().slice(0, 7), msgTab: null, dmTab: "traiter" };
 
 const ROLE = { patron: "Patron", responsable: "Responsable", employe: "Employé·e" };
 const CAT = { materiel: "Matériel", tenue: "Tenue / t-shirt", probleme: "Problème", autre: "Autre" };
@@ -798,17 +798,20 @@ function msgItem(m) {
   return `<article class="item${m.read_at ? "" : " unread"}"><div class="row between"><h3>${esc(m.titre)}</h3>${tag([kind, m.kind === "dispo" ? "wait" : "info"])}</div>
     ${m.corps ? `<p class="pre">${esc(m.corps)}</p>` : ""}${dispo}
     <div class="row between"><p class="meta">${m.sender_nom ? "De " + esc(m.sender_nom) + " · " : ""}${esc(ago(m.created_at))}</p>
-    ${m.kind === "dispo" && !m.reponse ? "" : `<button class="btn ghost small" data-act="hidemsg" data-id="${m.id}">Supprimer</button>`}</div></article>`;
+    <div class="row">${m.sender_id && m.sender_id !== me.id && ["individuel", "general"].includes(m.kind)
+      ? `<button class="btn small" data-act="reply" data-u="${m.sender_id}" data-t="${esc(m.titre)}">Répondre</button>` : ""}
+    ${m.kind === "dispo" && !m.reponse ? "" : `<button class="btn ghost small" data-act="hidemsg" data-id="${m.id}">Supprimer</button>`}</div></div></article>`;
 }
 const dispoActions = () => ({
   dispo: async (b) => { await run(() => api.answerDispo(b.dataset.id, b.dataset.r), "Réponse envoyée"); render(); },
   hidemsg: async (b) => { await run(() => api.hideMessage(b.dataset.id), "Message supprimé"); render(); refreshBadges(); },
+  reply: (b) => composeSheet("un", { user: b.dataset.u, titre: b.dataset.t.startsWith("Re : ") ? b.dataset.t : "Re : " + b.dataset.t }),
 });
 
 async function viewMessages(main) {
-  const tab = isMgr() ? state.msgTab : "recus";
-  const seg = isMgr() ? `<div class="seg">${[["envoyer", "Envoyer"], ["envoyes", "Envoyés"], ["recus", "Reçus"]]
-    .map(([k, l]) => `<button data-act="tab" data-k="${k}" aria-pressed="${tab === k}">${l}</button>`).join("")}</div>` : "";
+  const tab = state.msgTab || (isMgr() ? "envoyer" : "recus");
+  const seg = `<div class="seg">${[["envoyer", "Envoyer"], ["envoyes", "Envoyés"], ["recus", "Reçus"]]
+    .map(([k, l]) => `<button data-act="tab" data-k="${k}" aria-pressed="${tab === k}">${l}</button>`).join("")}</div>`;
   const nav = { tab: (b) => { state.msgTab = b.dataset.k; render(); } };
 
   if (tab === "recus") {
@@ -819,40 +822,62 @@ async function viewMessages(main) {
     if (unreadIds.length) setTimeout(async () => { for (const id of unreadIds) await api.markRead(id); refreshBadges(); }, 1500);
     return;
   }
+  if (tab === "envoyer" && !isMgr()) {
+    main.innerHTML = `${seg}<h1>Envoyer un message</h1>
+      <p class="mute">Ton message arrive dans l'appli du destinataire. Il est prévenu sur son téléphone.</p>
+      <section class="grid2">
+        <button class="card" data-act="c" data-k="responsable" style="text-align:left;cursor:pointer"><h3>À mon responsable</h3><p class="mute">Le responsable de ${esc(siteName(me.site_id))}.</p></button>
+        <button class="card" data-act="c" data-k="patron" style="text-align:left;cursor:pointer"><h3>Au patron</h3><p class="mute">Directement à la direction.</p></button>
+      </section>`;
+    return actions(main, { ...nav, c: (b) => composeSheet(b.dataset.k) });
+  }
   if (tab === "envoyer") {
     main.innerHTML = `${seg}<h1>Envoyer un message</h1>
       <p class="mute">Le message arrive dans l'appli de chaque destinataire${me.role === "patron" ? ", dans la boutique choisie en haut" : ""}.</p>
       <section class="grid2">
-        <button class="card" data-act="c" data-k="un" style="text-align:left;cursor:pointer"><h3>À une personne</h3><p class="mute">Message individuel.</p></button>
+        <button class="card" data-act="c" data-k="un" style="text-align:left;cursor:pointer"><h3>À une personne</h3><p class="mute">Message individuel${me.role === "patron" ? ", à un employé, un responsable ou un autre patron" : ", à quelqu'un de ta boutique ou au patron"}.</p></button>
         <button class="card" data-act="c" data-k="site" style="text-align:left;cursor:pointer"><h3>À toute l'équipe</h3><p class="mute">${curSite() ? "Tous les employés de " + esc(siteName(curSite())) : "Tous les employés des 3 boutiques"}.</p></button>
         <button class="card hero" data-act="c" data-k="libres" style="text-align:left;cursor:pointer"><h3>Trouver un remplaçant</h3><p class="mute">À tous ceux qui ne travaillent pas à une date donnée. Ils répondent oui ou non.</p></button>
       </section>`;
     return actions(main, { ...nav, c: (b) => composeSheet(b.dataset.k) });
   }
-  const sent = await api.sent();
+  // Le patron voit aussi les messages des responsables, pas ceux que les employés envoient.
+  const cts = await api.contacts().catch(() => []);
+  const who = (id) => { const c = cts.find((x) => x.id === id); return c ? `${c.prenom}${c.nom ? " " + c.nom : ""}` : pname(id); };
+  const sent = (await api.sent()).filter((m) => m.sender_id === me.id || me.role !== "patron" || person(m.sender_id)?.role !== "employe");
   main.innerHTML = `${seg}<h1>Messages envoyés</h1><section class="list">${sent.map((m) => {
     const r = m.recipients || [], lus = r.filter((x) => x.read_at).length, oui = r.filter((x) => x.reponse === "oui");
     return `<article class="item"><div class="row between"><h3>${esc(m.titre)}</h3>${tag([{ general: "Équipe", individuel: "Individuel", dispo: "Remplacement" }[m.kind] || m.kind, "info"])}</div>
       ${m.corps ? `<p class="pre">${esc(m.corps)}</p>` : ""}
-      <p class="meta">${me.role === "patron" && m.sender_nom ? "Par " + esc(m.sender_nom) + " · " : ""}${esc(ago(m.created_at))} · ${r.length} destinataire(s) · ${lus} lu(s)${m.kind === "individuel" && r[0] ? " · pour " + esc(pname(r[0].user_id)) : ""}</p>
+      <p class="meta">${me.role === "patron" && m.sender_nom ? "Par " + esc(m.sender_nom) + " · " : ""}${esc(ago(m.created_at))} · ${r.length} destinataire(s) · ${lus} lu(s)${m.kind === "individuel" && r[0] ? " · pour " + r.map((x) => esc(who(x.user_id))).join(", ") : ""}</p>
       ${m.kind === "dispo" ? `<p><b>Disponibles${m.ref_date ? " le " + esc(shortDate(m.ref_date)) : ""} :</b> ${oui.map((x) => esc(pname(x.user_id))).join(", ") || "<span class='mute'>pas encore de réponse positive</span>"}</p>` : ""}
     </article>`; }).join("") || `<div class="empty">Aucun message envoyé.</div>`}</section>`;
   actions(main, nav);
 }
 
-function composeSheet(kind) {
+async function composeSheet(kind, pre = {}) {
   const site = curSite();
+  let ppl = [];
+  if (kind === "un") {
+    try { ppl = await api.contacts(); } catch (e) { return toast(e.message); }
+    // Patron sur une boutique : ses contacts de cette boutique, plus les patrons et la personne à qui il répond.
+    if (me.role === "patron" && site && !pre.user) ppl = ppl.filter((p) => p.role === "patron" || p.site_id === site);
+  }
+  const groups = [["patron", "Patrons"], ["responsable", "Responsables"], ["employe", "Employés"]]
+    .map(([r, l]) => [l, ppl.filter((p) => p.role === r)]).filter(([, l]) => l.length);
+  const opt = (p) => `<option value="${p.id}" ${p.id === pre.user ? "selected" : ""}>${esc(p.prenom)}${p.nom ? " " + esc(p.nom) : ""}${p.role === "patron" ? "" : " · " + esc(siteName(p.site_id))}</option>`;
   const scope = me.role === "patron"
     ? `<label class="f">Boutique<select name="site"><option value="">Les 3 boutiques</option>${sites.map((s) => `<option value="${s.id}" ${s.id === site ? "selected" : ""}>${esc(siteName(s.id))}</option>`).join("")}</select></label>` : "";
-  const ppl = people.filter((p) => p.actif && p.id !== me.id && p.role !== "patron" && (!site || p.site_id === site));
   const tmr = ymd(addDays(new Date(), 1));
-  const title = { un: "Message à une personne", site: "Message à toute l'équipe", libres: "Trouver un remplaçant" }[kind];
+  const title = { un: pre.user ? "Répondre" : "Message à une personne", site: "Message à toute l'équipe", libres: "Trouver un remplaçant",
+    responsable: "Message à mon responsable", patron: "Message au patron" }[kind];
   openSheet(`<div class="row between"><h2>${title}</h2><button class="btn ghost small" data-close>Fermer</button></div>
     <form id="cf" class="list">
-      ${kind === "un" ? `<label class="f">Destinataire<select name="user" required>${ppl.map((p) => `<option value="${p.id}">${esc(p.prenom)}${p.nom ? " " + esc(p.nom) : ""}${site ? "" : " · " + esc(siteName(p.site_id))}</option>`).join("")}</select></label>` : scope}
+      ${kind === "un" ? (ppl.length ? `<label class="f">Destinataire<select name="user" required>${groups.map(([l, list]) => `<optgroup label="${l}">${list.map(opt).join("")}</optgroup>`).join("")}</select></label>`
+          : `<p>${tag(["Personne à qui écrire pour l'instant", "wait"])}</p>`) : ["site", "libres"].includes(kind) ? scope : ""}
       ${kind === "libres" ? `<div class="grid2"><label class="f">Date à remplacer<input type="date" name="date" value="${tmr}" min="${today()}" required></label>
         <label class="f">Horaire<input name="horaire" placeholder="ex. 14h – 20h"></label></div><div id="free" class="mute">Recherche…</div>` : ""}
-      <label class="f">Titre<input name="titre" required maxlength="120"></label>
+      <label class="f">Titre<input name="titre" required maxlength="120" value="${esc(pre.titre || "")}"></label>
       <label class="f">Message<textarea name="corps"></textarea></label>
       <button class="btn" id="send">Envoyer</button>
     </form>`, (panel) => {
@@ -1037,7 +1062,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.18"; // garder identique à version.json
+const APP_VERSION = "2026-12-06.19"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

@@ -121,6 +121,7 @@ class SupabaseApi {
     const busy = new Set([...sh, ...ab].map((x) => x.user_id));
     return people.filter((p) => p.actif && p.role === "employe" && !busy.has(p.id));
   }
+  async contacts() { return ok(await this.sb.rpc("contacts")) || []; }
   async sendMessage({ cible, titre, corps, user, site, date }) {
     return ok(await this.sb.rpc("send_message", { cible, titre, corps, p_user: user || null, p_site: site || null, p_date: date || null }));
   }

@@ -166,14 +166,36 @@ export class DemoApi {
     ids.forEach((u) => this.db.recipients.push({ message_id: m.id, user_id: u, read_at: null, reponse: null }));
     this.save(); this.notify(); return ids.length;
   }
+  // Mêmes règles que public.can_message dans schema.sql
+  canMessage(p) {
+    const me = this.me;
+    if (!p || !p.actif || p.id === me.id) return false;
+    if (me.role === "patron" || p.role === "patron") return true;
+    if (me.role === "responsable" && p.site_id === me.site_id) return true;
+    if (me.role === "employe" && p.role === "responsable" && p.site_id === me.site_id) return true;
+    return this.db.messages.some((m) => m.sender_id === p.id && this.db.recipients.some((r) => r.message_id === m.id && r.user_id === me.id));
+  }
+  async contacts() {
+    const order = { patron: 0, responsable: 1, employe: 2 };
+    return this.db.people.filter((p) => this.canMessage(p)).map((p) => this.clean(p))
+      .sort((a, b) => order[a.role] - order[b.role] || a.site_id.localeCompare(b.site_id) || a.prenom.localeCompare(b.prenom));
+  }
   async sendMessage({ cible, titre, corps, user, site, date }) {
-    this.guard(this.me.role !== "employe");
-    if (this.me.role === "responsable") site = this.me.site_id;
+    const me = this.me;
+    if (me.role === "employe") this.guard(["un", "responsable", "patron"].includes(cible));
+    if (me.role !== "patron") site = me.site_id;
+    const act = this.db.people.filter((p) => p.actif && p.id !== me.id);
     let ids;
-    if (cible === "libres") ids = this.freeOn(date, site).map((p) => p.id);
-    else ids = this.db.people.filter((p) => p.actif && p.id !== this.me.id && p.role !== "patron" && this.manages(p.site_id)
-      && (!site || p.site_id === site) && (cible !== "un" || p.id === user)).map((p) => p.id);
-    return this.post(cible === "un" ? "individuel" : cible === "libres" ? "dispo" : "general", titre, corps, ids, date || null, site || null);
+    if (cible === "un") { this.guard(this.canMessage(this.db.people.find((p) => p.id === user))); ids = [user]; }
+    else if (cible === "patron") ids = act.filter((p) => p.role === "patron").map((p) => p.id);
+    else if (cible === "responsable") {
+      ids = act.filter((p) => p.role === "responsable" && p.site_id === me.site_id).map((p) => p.id);
+      if (!ids.length) ids = act.filter((p) => p.role === "patron").map((p) => p.id);
+    } else if (cible === "libres") ids = this.freeOn(date, site).map((p) => p.id);
+    else ids = act.filter((p) => p.role !== "patron" && this.manages(p.site_id) && (!site || p.site_id === site)).map((p) => p.id);
+    if (!ids.length) throw new Error("Aucun destinataire");
+    const kind = cible === "libres" ? "dispo" : ["site", "tous"].includes(cible) ? "general" : "individuel";
+    return this.post(kind, titre, corps, ids, date || null, site || me.site_id);
   }
 
   // Demandes

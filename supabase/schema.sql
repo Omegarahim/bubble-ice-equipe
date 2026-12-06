@@ -467,3 +467,84 @@ language sql security definer set search_path = public as $$
 $$;
 revoke execute on function public.tuto_vu() from public, anon;
 grant execute on function public.tuto_vu() to authenticated;
+-- Messages entre tout le monde (demande Rahim) :
+-- patron → n'importe qui (autres patrons compris) ; responsable → sa boutique + patrons ;
+-- employé → son responsable ou les patrons. Tout le monde peut répondre à quelqu'un qui lui a écrit.
+create or replace function public.can_message(t uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from profiles me, profiles p
+    where me.id = auth.uid() and me.actif and p.id = t and p.actif and p.id <> me.id
+      and (me.role = 'patron'
+           or p.role = 'patron'
+           or (me.role = 'responsable' and p.site_id = me.site_id)
+           or (me.role = 'employe' and p.role = 'responsable' and p.site_id = me.site_id)
+           or exists (select 1 from messages m join message_recipients r on r.message_id = m.id
+                      where m.sender_id = p.id and r.user_id = me.id)));
+$$;
+
+-- Les personnes à qui je peux écrire (pour la liste « À une personne »).
+create or replace function public.contacts()
+returns table (id uuid, prenom text, nom text, role text, site_id text)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.prenom, p.nom, p.role, p.site_id from profiles p
+  where public.can_message(p.id)
+  order by case p.role when 'patron' then 0 when 'responsable' then 1 else 2 end, p.site_id, p.prenom;
+$$;
+
+create or replace function public.send_message(
+  cible text, titre text, corps text,
+  p_user uuid default null, p_site text default null, p_date date default null
+) returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  me profiles;
+  msg_id uuid;
+  n int;
+  k text;
+begin
+  select * into me from profiles where id = auth.uid() and actif;
+  if me is null then raise exception 'Accès refusé'; end if;
+  if me.role = 'employe' and cible not in ('un', 'responsable', 'patron') then raise exception 'Accès refusé'; end if;
+  if cible = 'un' and not public.can_message(p_user) then raise exception 'Accès refusé'; end if;
+  if me.role <> 'patron' then p_site := me.site_id; end if;   -- responsable / employé : sa boutique
+  k := case cible when 'libres' then 'dispo' when 'site' then 'general' when 'tous' then 'general' else 'individuel' end;
+  if cible = 'libres' and p_date is null then raise exception 'Date manquante'; end if;
+
+  insert into messages (sender_id, sender_nom, kind, titre, corps, ref_date, site_id)
+  values (me.id, me.prenom, k, titre, corps, p_date, coalesce(p_site, me.site_id)) returning id into msg_id;
+
+  if cible = 'un' then
+    insert into message_recipients (message_id, user_id) values (msg_id, p_user);
+  elsif cible = 'patron' then
+    insert into message_recipients (message_id, user_id)
+    select msg_id, p.id from profiles p where p.actif and p.role = 'patron' and p.id <> me.id;
+  elsif cible = 'responsable' then
+    insert into message_recipients (message_id, user_id)
+    select msg_id, p.id from profiles p where p.actif and p.role = 'responsable' and p.site_id = me.site_id and p.id <> me.id;
+    get diagnostics n = row_count;
+    if n = 0 then -- pas de responsable dans la boutique : le message va aux patrons
+      insert into message_recipients (message_id, user_id)
+      select msg_id, p.id from profiles p where p.actif and p.role = 'patron' and p.id <> me.id;
+    end if;
+  else
+    insert into message_recipients (message_id, user_id)
+    select msg_id, p.id from profiles p
+    where p.actif and p.id <> me.id and p.role <> 'patron' and public.manages_site(p.site_id)
+      and (p_site is null or p.site_id = p_site)
+      and case cible
+        when 'site'   then true
+        when 'tous'   then true
+        when 'libres' then p.role = 'employe'
+          and not exists (select 1 from shifts s where s.user_id = p.id and s.work_date = p_date)
+          and not exists (select 1 from absences a where a.user_id = p.id and a.statut in ('acceptee','signalee')
+                          and p_date between a.date_debut and a.date_fin)
+        else false end;
+  end if;
+  select count(*) into n from message_recipients where message_id = msg_id;
+  if n = 0 then raise exception 'Aucun destinataire'; end if;
+  return n;
+end $$;
+
+revoke execute on function public.can_message(uuid), public.contacts(), public.send_message(text, text, text, uuid, text, date) from public, anon;
+grant execute on function public.can_message(uuid), public.contacts(), public.send_message(text, text, text, uuid, text, date) to authenticated;
