@@ -210,7 +210,7 @@ export class DemoApi {
     this.guard(this.manages(site_id));
     if (this.me.role !== "patron") role = "employe";
     let code;
-    do code = `${PFX[site_id]}-${String(Math.floor(1000 + Math.random() * 9000))}`; while (this.db.people.some((p) => p.code === code));
+    do code = `${role === "patron" ? "PAT" : PFX[site_id]}-${String(Math.floor(1000 + Math.random() * 9000))}`; while (this.db.people.some((p) => p.code === code));
     const pin = String(Math.floor(100000 + Math.random() * 900000));
     this.db.people.push({ id: uid(), code, pin, prenom, nom: nom || "", role, site_id, actif: true });
     this.save(); return { code, pin };
@@ -223,6 +223,8 @@ export class DemoApi {
   async setActive(id, actif) {
     const p = this.db.people.find((x) => x.id === id);
     this.guard(this.manages(p.site_id) && (this.me.role === "patron" || p.role === "employe"));
+    const first = this.db.people.find((x) => x.role === "patron");
+    if (!actif && p.id === first?.id) throw new Error("Le compte patron principal ne peut pas être désactivé");
     p.actif = actif; this.save();
   }
 }

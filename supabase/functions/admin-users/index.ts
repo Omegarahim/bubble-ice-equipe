@@ -93,7 +93,8 @@ Deno.serve(async (req) => {
 
     if (body.action === "create") {
       const role = me.role === "patron" ? body.role : "employe";
-      if (!["responsable", "employe"].includes(role)) return json({ error: "Rôle invalide" }, 400);
+      // Un patron peut créer un autre patron (mêmes droits que lui : les 3 boutiques).
+      if (!["patron", "responsable", "employe"].includes(role)) return json({ error: "Rôle invalide" }, 400);
       if (!canSite(body.site_id)) return json({ error: "Accès refusé" }, 403);
       if (!body.prenom?.trim()) return json({ error: "Prénom manquant" }, 400);
       return json(await createAccount({ prenom: body.prenom, nom: body.nom ?? "", role, site_id: body.site_id }));
@@ -109,6 +110,11 @@ Deno.serve(async (req) => {
 
     if (body.action === "set_active") {
       const t = await target(body.user_id);
+      // Le compte patron principal (le premier créé) ne peut pas être désactivé : c'est lui que reset_patron récupère.
+      if (t.role === "patron" && !body.actif) {
+        const { data: first } = await admin.from("profiles").select("id").eq("role", "patron").order("created_at").limit(1).maybeSingle();
+        if (first?.id === t.id) return json({ error: "Le compte patron principal ne peut pas être désactivé" }, 403);
+      }
       await admin.from("profiles").update({ actif: !!body.actif }).eq("id", t.id);
       await admin.auth.admin.updateUserById(t.id, { ban_duration: body.actif ? "none" : "876000h" });
       return json({ ok: true });

@@ -864,7 +864,7 @@ function addPersonSheet() {
     <form id="pf" class="list">
       <div class="grid2"><label class="f">Prénom<input name="prenom" required></label><label class="f">Nom<input name="nom"></label></div>
       ${me.role === "patron" ? `<label class="f">Boutique<select name="site_id">${sites.map((s) => `<option value="${s.id}" ${s.id === site ? "selected" : ""}>${esc(siteName(s.id))}</option>`).join("")}</select></label>
-      <label class="f">Rôle<select name="role"><option value="employe">Employé·e</option><option value="responsable">Responsable</option></select></label>` : ""}
+      <label class="f">Rôle<select name="role"><option value="employe">Employé·e</option><option value="responsable">Responsable</option><option value="patron">Patron (mêmes droits que toi, 3 boutiques)</option></select></label>` : ""}
       <button class="btn">Créer le code d'accès</button></form>`, (p) => {
     p.querySelector("#pf").onsubmit = async (e) => {
       e.preventDefault();
@@ -882,7 +882,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.12"; // garder identique à version.json
+const APP_VERSION = "2026-12-06.13"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
