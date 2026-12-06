@@ -50,7 +50,9 @@ class SupabaseApi {
 
   async directory() { return ok(await this.sb.rpc("staff_directory")); }
   async busy(ids, from, to) { return ok(await this.sb.rpc("busy_slots", { p_users: ids, p_from: from, p_to: to })); }
-  async myTimesheet(date) { return ok(await this.sb.from("timesheets").select("*").eq("user_id", this.me.id).eq("work_date", date).maybeSingle()); }
+  async myTimesheet(date, site) {
+    return ok(await this.sb.from("timesheets").select("*").eq("user_id", this.me.id).eq("work_date", date).eq("site_id", site).maybeSingle());
+  }
   async myTimesheets(from, to) {
     return ok(await this.sb.from("timesheets").select("*").eq("user_id", this.me.id).gte("work_date", from).lte("work_date", to));
   }
@@ -61,7 +63,7 @@ class SupabaseApi {
   }
   async saveTimesheet(row) {
     const { id, valide, ...r } = row;
-    ok(await this.sb.from("timesheets").upsert({ ...r, updated_at: new Date().toISOString() }, { onConflict: "user_id,work_date" }));
+    ok(await this.sb.from("timesheets").upsert({ ...r, updated_at: new Date().toISOString() }, { onConflict: "user_id,work_date,site_id" }));
   }
   async validateTimesheet(id, valide) { ok(await this.sb.from("timesheets").update({ valide, valide_par: valide ? this.me.id : null }).eq("id", id)); }
 

@@ -57,8 +57,8 @@ Si c'est **le patron** qui perd son PIN : écran de connexion → « Première i
 
 ## Fonctions de la version 1
 
-- Pointage en un bouton (arrivée, pause, fin de pause, départ) + feuille d'heures datée complète (pauses multiples, aliments consommés, remarque).
-- Validation des feuilles par le responsable, récap mensuel téléchargeable pour la paie.
+- Pointage en un bouton (arrivée, pause, fin de pause, départ) dans la boutique du créneau en cours. Une feuille d'heures par personne, par jour et par boutique : arrivée, départ, temps sur place, temps de travail, pauses, repas (plats / boissons).
+- Feuille quotidienne par boutique (Noufel : les 3, responsable : la sienne) et vue mensuelle avec les totaux par employé, exportables en PDF (et en tableur).
 - Planning de la semaine éditable par boutique, avec « recopier la semaine précédente ». Chaque employé ne voit que le sien.
 - Messages : à une personne, à toute l'équipe, ou à tous ceux qui ne travaillent pas à une date donnée (ils répondent Oui/Non dans l'appli, le responsable voit qui est dispo).
 - Demandes (matériel, tenue, problème…) vers le responsable ou directement le patron seul.

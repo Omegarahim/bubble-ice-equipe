@@ -1,4 +1,4 @@
-import { ymd, parseYmd, addDays, today, mondayOf, nowHM, hm, workedMinutes, pauseMinutes, shiftMinutes, dur, esc,
+import { ymd, parseYmd, addDays, today, mondayOf, nowHM, hm, workedMinutes, pauseMinutes, presenceMinutes, shiftMinutes, dur, esc,
   longDate, shortDate, numDate, ago } from "./util.js";
 import { DemoApi } from "./api-demo.js";
 import { createSupabaseApi } from "./api-supabase.js";
@@ -9,14 +9,13 @@ const $sheet = document.getElementById("sheet");
 const $toast = document.getElementById("toast");
 
 let api, me, sites = [], people = [], directory = [], siteFilter = null, unread = 0, pending = 0, view = "accueil";
-const state = { extra: {}, week: mondayOf(new Date()), tsDate: today(), tsMode: "jour", month: today().slice(0, 7), msgTab: "envoyer", dmTab: "traiter" };
+const state = { tsSite: null, extra: {}, week: mondayOf(new Date()), tsDate: today(), tsMode: "jour", month: today().slice(0, 7), msgTab: "envoyer", dmTab: "traiter" };
 
 const ROLE = { patron: "Patron", responsable: "Responsable", employe: "Employé·e" };
 const CAT = { materiel: "Matériel", tenue: "Tenue / t-shirt", probleme: "Problème", autre: "Autre" };
 const RQS = { ouverte: ["Ouverte", "wait"], en_cours: ["En cours", "info"], traitee: ["Traitée", "ok"] };
 const ABT = { conge: "Congé", absence: "Absence", maladie: "Arrêt maladie" };
 const ABS = { en_attente: ["En attente", "wait"], acceptee: ["Acceptée", "ok"], refusee: ["Refusée", "no"], signalee: ["Transmis", "info"] };
-const FOODS = ["Bubble tea", "Gaufre", "Crêpe", "Glace", "Smoothie", "Boisson", "Mochi"];
 const SLOTS = [["11:00", "17:00"], ["14:00", "20:00"], ["17:00", "23:00"], ["12:00", "19:00"]];
 
 const isMgr = () => me && me.role !== "employe";
@@ -209,13 +208,23 @@ function showCode(r, title) {
 }
 
 /* ---------------- Accueil ---------------- */
+// Boutique où pointer maintenant : le créneau en cours ou le prochain du jour, sinon la boutique de la personne.
+function punchSite(todays) {
+  const now = nowHM();
+  const cur = todays.find((s) => hm(s.debut) <= now && (hm(s.fin) > now || hm(s.fin) <= hm(s.debut)));
+  const next = todays.find((s) => hm(s.debut) > now);
+  return (cur || next || todays[todays.length - 1])?.site_id || me.site_id;
+}
+
 async function viewAccueil(main) {
   if (isMgr()) return accueilManager(main);
   const d = today();
-  const [shifts, ts, inbox] = await Promise.all([api.myShifts(d, ymd(addDays(new Date(), 14))), api.myTimesheet(d), api.inbox()]);
+  const [shifts, inbox] = await Promise.all([api.myShifts(d, ymd(addDays(new Date(), 14))), api.inbox()]);
   shifts.sort((a, b) => (a.work_date + a.debut).localeCompare(b.work_date + b.debut));
   const todays = shifts.filter((s) => s.work_date === d);
   const next = shifts.find((s) => s.work_date > d);
+  const ps = punchSite(todays);
+  const ts = await api.myTimesheet(d, ps);
   main.innerHTML = `
     <section class="card hero">
       <p>${esc(longDate(d))}</p>
@@ -224,7 +233,7 @@ async function viewAccueil(main) {
             : `<p>Pas de service prévu aujourd'hui.</p>`}
       ${next ? `<p class="mute">Prochain service : ${esc(shortDate(next.work_date))}, ${hm(next.debut)} → ${hm(next.fin)}</p>` : ""}
     </section>
-    ${punchCard(ts)}
+    ${punchCard(ts, ps)}
     <section class="grid2">
       <button class="btn mint" data-act="rq">Faire une demande</button>
       <button class="btn mint" data-act="ab">Demander une absence</button>
@@ -233,21 +242,21 @@ async function viewAccueil(main) {
     ${installHint()}
     <section class="list"><div class="row between"><h2>Derniers messages</h2><a href="#messages">Tout voir</a></div>
       ${inbox.slice(0, 3).map(msgItem).join("") || `<div class="empty">Aucun message pour l'instant.</div>`}</section>`;
-  actions(main, { ...punchActions(ts, d), rq: requestSheet, ab: absenceSheet, sick: sickSheet, hideinstall: hideInstall, ...dispoActions() });
+  actions(main, { ...punchActions(ts, d, ps), rq: requestSheet, ab: absenceSheet, sick: sickSheet, hideinstall: hideInstall, ...dispoActions() });
 }
 
-function punchCard(ts) {
+function punchCard(ts, site) {
   const open = ts?.pauses?.find((p) => !p.fin);
   let body;
   if (ts?.valide) body = `<p>Feuille validée par ton responsable · ${dur(workedMinutes(ts))}</p>`;
   else if (!ts?.arrivee) body = `<button class="btn" data-act="in">Je commence mon service</button>`;
-  else if (ts.depart) body = `<p>Journée terminée : <b>${dur(workedMinutes(ts))}</b> travaillées.</p>`;
+  else if (ts.depart) body = `<p>Terminé : <b>${dur(workedMinutes(ts))}</b> travaillées. <a href="#heures">Ajouter plats et boissons</a></p>`;
   else if (open) body = `<p>En pause depuis ${hm(open.debut)}</p><button class="btn" data-act="pauseEnd">Fin de pause</button>`;
   else body = `<p>Arrivé·e à ${hm(ts.arrivee)}</p><div class="row"><button class="btn ghost" data-act="pause">Début de pause</button><button class="btn" data-act="out">Je termine</button></div>`;
-  return `<section class="card"><div class="row between"><h3>Pointage du jour</h3><a href="#heures">Ma feuille</a></div>${body}</section>`;
+  return `<section class="card"><div class="row between"><h3>Pointage du jour · ${esc(siteName(site))}</h3><a href="#heures">Ma feuille</a></div>${body}</section>`;
 }
-function punchActions(ts, d) {
-  const base = () => ts || { user_id: me.id, site_id: me.site_id, work_date: d, arrivee: null, depart: null, pauses: [], aliments: [], note: "" };
+function punchActions(ts, d, site) {
+  const base = () => ts || { user_id: me.id, site_id: site, work_date: d, arrivee: null, depart: null, pauses: [], aliments: [], plats: 0, boissons: 0, note: "" };
   const save = async (patch, msg) => { await run(() => api.saveTimesheet({ ...base(), ...patch }), msg); render(); };
   return {
     in: () => save({ arrivee: nowHM() }, "Arrivée enregistrée"),
@@ -267,13 +276,16 @@ function hideInstall() { try { localStorage.setItem("bubble-hide-install", "1");
 
 async function accueilManager(main) {
   const site = curSite(), d = today();
-  const [sh, ts, ab, rq] = await Promise.all([api.shifts(site, d, d), api.timesheets(site, d), api.absences(), api.requests()]);
+  const [sh, ts, ab, rq, mySh] = await Promise.all([api.shifts(site, d, d), api.timesheets(site, d), api.absences(), api.requests(), api.myShifts(d, d)]);
   const inScope = (x) => !site || x.site_id === site;
   const abP = ab.filter((a) => a.statut === "en_attente" && inScope(a) && a.user_id !== me.id);
   const rqP = rq.filter((r) => r.statut !== "traitee" && inScope(r) && r.user_id !== me.id);
   const offToday = ab.filter((a) => ["acceptee", "signalee"].includes(a.statut) && inScope(a) && d >= a.date_debut && d <= a.date_fin);
-  const tsBy = Object.fromEntries(ts.map((t) => [t.user_id, t]));
+  const tsOf = (s) => ts.find((t) => t.user_id === s.user_id && t.site_id === s.site_id);
   sh.sort((a, b) => a.debut.localeCompare(b.debut));
+  const ps = punchSite(mySh.sort((a, b) => a.debut.localeCompare(b.debut)));
+  const myTs = me.role === "responsable" || mySh.length ? await api.myTimesheet(d, ps) : null;
+  const showPunch = me.role === "responsable" || mySh.length;
   main.innerHTML = `
     <section class="card hero">
       <p>${esc(longDate(d))} · ${site ? esc(sites.find((s) => s.id === site)?.nom) : "Les 3 boutiques"}</p>
@@ -281,29 +293,33 @@ async function accueilManager(main) {
       <div class="row"><button class="btn" data-act="general">Message à toute l'équipe</button><button class="btn" data-act="replace">Trouver un remplaçant</button></div>
     </section>
     <section class="stats">
-      <div class="stat"><b>${sh.length}</b><span>en service aujourd'hui</span></div>
+      <div class="stat"><b>${new Set(sh.map((s) => s.user_id)).size}</b><span>en service aujourd'hui</span></div>
       <a class="stat" href="#demandes"><b>${abP.length}</b><span>absences à valider</span></a>
       <a class="stat" href="#demandes"><b>${rqP.length}</b><span>demandes ouvertes</span></a>
       <div class="stat"><b>${offToday.length}</b><span>absent·e·s aujourd'hui</span></div>
     </section>
     <section class="list"><h2>Aujourd'hui</h2>
-      ${sh.map((s) => { const t = tsBy[s.user_id];
+      ${sh.map((s) => { const t = tsOf(s);
         const st = t?.depart ? tag(["Parti·e " + hm(t.depart), "ok"]) : t?.arrivee ? tag(["Arrivé·e " + hm(t.arrivee), "info"]) : tag(["Pas encore pointé", "wait"]);
         return `<div class="shift"><span><b>${hm(s.debut)}–${hm(s.fin)}</b> ${esc(pname(s.user_id))}${site ? "" : ` · <span class="mute">${esc(siteName(s.site_id))}</span>`}</span>${st}</div>`; }).join("")
         || `<div class="empty">Personne au planning aujourd'hui.</div>`}
       ${offToday.map((a) => `<div class="shift"><span>${esc(pname(a.user_id))}</span>${tag([ABT[a.type], "no"])}</div>`).join("")}
     </section>
-    ${me.role === "responsable" ? punchCard(await api.myTimesheet(d)) : ""}
+    ${showPunch ? punchCard(myTs, ps) : ""}
     ${installHint()}`;
-  const mine = me.role === "responsable" ? punchActions(await api.myTimesheet(d), d) : {};
-  actions(main, { general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, ...mine });
+  actions(main, { general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, ...(showPunch ? punchActions(myTs, d, ps) : {}) });
 }
 
 /* ---------------- Heures ---------------- */
+const meals = (t) => `Plat : ${t?.plats || 0} / Boissons : ${t?.boissons || 0}`;
 function tsForm(ts, who) {
-  const t = ts || { arrivee: "", depart: "", pauses: [], aliments: [], note: "" };
+  const t = ts || { arrivee: "", depart: "", pauses: [], plats: 0, boissons: 0, note: "" };
   const lock = t.valide && !isMgr();
   const dis = lock ? "disabled" : "";
+  const step = (name, label) => `<label class="f">${label}<span class="timefield">
+    ${lock ? "" : `<button type="button" class="btn ghost small" data-step="${name}" data-n="-1" aria-label="Moins">−</button>`}
+    <input type="number" name="${name}" min="0" max="20" inputmode="numeric" value="${t[name] || 0}" ${dis} style="text-align:center">
+    ${lock ? "" : `<button type="button" class="btn ghost small" data-step="${name}" data-n="1" aria-label="Plus">+</button>`}</span></label>`;
   return `<form id="tsf" class="list">
     ${t.valide ? `<p>${tag(["Validée", "ok"])} ${lock ? '<span class="mute">Pour corriger, demande à ton responsable.</span>' : ""}</p>` : ""}
     <div class="grid2">
@@ -312,44 +328,35 @@ function tsForm(ts, who) {
     </div>
     <div class="f"><b>Pauses</b><div id="pauses" class="list">${(t.pauses || []).map((p, i) => pauseRow(p, i, dis)).join("")}</div>
       ${lock ? "" : `<button type="button" class="chip add" data-addpause>+ Ajouter une pause</button>`}</div>
-    <div class="f"><b>Aliments consommés</b>
-      <div class="chips" id="foods">${(t.aliments || []).map((a) => foodChip(a, lock)).join("")}</div>
-      ${lock ? "" : `<div class="timefield"><input id="foodIn" list="foodList" placeholder="ex. Bubble tea taro"><button type="button" class="btn ghost small" data-addfood>Ajouter</button></div>
-      <datalist id="foodList">${FOODS.map((f) => `<option value="${f}">`).join("")}</datalist>
-      <div class="chips">${FOODS.map((f) => `<button type="button" class="chip add" data-quick="${f}">+ ${f}</button>`).join("")}</div>`}
-    </div>
+    <div class="f"><b>Repas consommé</b><div class="grid2">${step("plats", "Plats")}${step("boissons", "Boissons")}</div></div>
     <label class="f">Remarque<textarea name="note" ${dis} placeholder="Facultatif">${esc(t.note)}</textarea></label>
-    <div class="row between"><p>Total : <b id="total">${dur(workedMinutes(t))}</b> <span class="mute">(pauses ${dur(pauseMinutes(t.pauses))})</span></p>
-      ${lock ? "" : `<button class="btn">Enregistrer${who ? " pour " + esc(who) : ""}</button>`}</div>
+    <p id="total">${totalsLine(t)}</p>
+    ${lock ? "" : `<button class="btn">Enregistrer${who ? " pour " + esc(who) : ""}</button>`}
   </form>`;
 }
+const totalsLine = (t) => `Sur place : <b>${dur(presenceMinutes(t))}</b> · Travail : <b>${dur(workedMinutes(t))}</b> · Pause : <b>${dur(pauseMinutes(t.pauses))}</b>`;
 const pauseRow = (p, i, dis = "") => `<div class="timefield" data-pause><input type="time" aria-label="Début de pause" value="${hm(p.debut)}" ${dis}><input type="time" aria-label="Fin de pause" value="${hm(p.fin)}" ${dis}>${dis ? "" : `<button type="button" class="btn ghost small" data-delpause aria-label="Supprimer la pause">✕</button>`}</div>`;
-const foodChip = (a, lock) => `<span class="chip" data-food="${esc(a)}">${esc(a)}${lock ? "" : `<button type="button" aria-label="Retirer">×</button>`}</span>`;
 
 function readTsForm(f) {
   const d = formData(f);
   return {
     arrivee: d.arrivee || null, depart: d.depart || null, note: d.note || "",
+    plats: Math.max(0, parseInt(d.plats, 10) || 0), boissons: Math.max(0, parseInt(d.boissons, 10) || 0),
     pauses: [...f.querySelectorAll("[data-pause]")].map((r) => { const [a, b] = r.querySelectorAll("input"); return { debut: a.value, fin: b.value }; }).filter((p) => p.debut),
-    aliments: [...f.querySelectorAll("[data-food]")].map((c) => c.dataset.food),
   };
 }
 function bindTsForm(root, base, after) {
   const f = root.querySelector("#tsf");
   if (!f) return;
-  const total = () => { const v = readTsForm(f); f.querySelector("#total").textContent = dur(workedMinutes(v)); };
-  const addFood = (v) => { v = v.trim(); if (!v) return; f.querySelector("#foods").insertAdjacentHTML("beforeend", foodChip(v)); };
+  const total = () => { f.querySelector("#total").innerHTML = totalsLine(readTsForm(f)); };
   f.addEventListener("input", total);
   f.addEventListener("click", (e) => {
     const t = e.target;
     if (t.dataset.now) { f.elements[t.dataset.now].value = nowHM(); total(); }
+    else if (t.dataset.step) { const i = f.elements[t.dataset.step]; i.value = Math.max(0, (parseInt(i.value, 10) || 0) + +t.dataset.n); }
     else if (t.hasAttribute("data-addpause")) { f.querySelector("#pauses").insertAdjacentHTML("beforeend", pauseRow({ debut: nowHM(), fin: "" })); total(); }
     else if (t.hasAttribute("data-delpause")) { t.closest("[data-pause]").remove(); total(); }
-    else if (t.hasAttribute("data-addfood")) { const i = f.querySelector("#foodIn"); addFood(i.value); i.value = ""; }
-    else if (t.dataset.quick) addFood(t.dataset.quick);
-    else if (t.closest("[data-food]") && t.tagName === "BUTTON") t.closest("[data-food]").remove();
   });
-  f.querySelector("#foodIn")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addFood(e.target.value); e.target.value = ""; } });
   f.onsubmit = async (e) => {
     e.preventDefault();
     await run(() => api.saveTimesheet({ ...base, ...readTsForm(f) }), "Feuille enregistrée");
@@ -357,9 +364,35 @@ function bindTsForm(root, base, after) {
   };
 }
 
+// Totaux d'une liste de feuilles (pour le mois).
+const sumTs = (list) => list.reduce((r, t) => ({ jours: r.jours + 1, pres: r.pres + presenceMinutes(t), trav: r.trav + workedMinutes(t),
+  pause: r.pause + pauseMinutes(t.pauses), plats: r.plats + (t.plats || 0), boissons: r.boissons + (t.boissons || 0), val: r.val + (t.valide ? 1 : 0) }),
+  { jours: 0, pres: 0, trav: 0, pause: 0, plats: 0, boissons: 0, val: 0 });
+
+// Export PDF (jsPDF chargé seulement au moment de l'export).
+const loadScript = (src) => new Promise((ok, ko) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
+async function exportPdf(title, sections, filename) {
+  toast("Préparation du PDF…");
+  await loadScript("js/vendor/jspdf.umd.min.js"); // jsPDF 2.5.1 (MIT), copié dans le dépôt
+  await loadScript("js/vendor/jspdf.plugin.autotable.min.js"); // jspdf-autotable 3.8.2 (MIT)
+  const doc = new window.jspdf.jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const clean = (v) => String(v).replace(/[–—]/g, "-").replace(/→/g, "->");
+  doc.setFontSize(16); doc.text(clean(title), 14, 16);
+  doc.setFontSize(9); doc.setTextColor(120); doc.text(`Édité le ${new Date().toLocaleString("fr-FR")}`, 14, 22); doc.setTextColor(0);
+  let y = 28;
+  for (const sec of sections) {
+    if (y > 170) { doc.addPage(); y = 16; }
+    doc.setFontSize(12); doc.text(clean(sec.name), 14, y);
+    doc.autoTable({ startY: y + 3, head: [sec.head.map(clean)], body: sec.rows.map((r) => r.map(clean)), foot: sec.foot ? [sec.foot.map(clean)] : undefined,
+      styles: { fontSize: 9, cellPadding: 1.8 }, headStyles: { fillColor: [226, 51, 107] }, footStyles: { fillColor: [255, 243, 246], textColor: 20, fontStyle: "bold" }, margin: { left: 14, right: 14 } });
+    y = doc.lastAutoTable.finalY + 10;
+  }
+  doc.save(filename);
+}
+
 async function viewHeures(main) {
   const mode = isMgr() ? state.tsMode : "moi";
-  const seg = isMgr() ? `<div class="seg">${[["jour", "Équipe, par jour"], ["mois", "Récap du mois"], ["moi", "Ma feuille"]]
+  const seg = isMgr() ? `<div class="seg">${[["jour", "Feuille du jour"], ["mois", "Mensuel"], ["moi", "Ma feuille"]]
     .map(([k, l]) => `<button data-act="mode" data-k="${k}" aria-pressed="${mode === k}">${l}</button>`).join("")}</div>` : "";
   const nav = { mode: (b) => { state.tsMode = b.dataset.k; render(); } };
   if (mode === "jour") return heuresEquipe(main, seg, nav);
@@ -367,43 +400,55 @@ async function viewHeures(main) {
 
   const d = state.tsDate;
   const from = ymd(addDays(new Date(), -27));
-  const [ts, hist] = await Promise.all([api.myTimesheet(d), api.myTimesheets(from, today())]);
+  const daySh = await api.myShifts(d, d);
+  const choices = [...new Set([me.site_id, ...daySh.map((s) => s.site_id)].filter(Boolean))];
+  const site = choices.includes(state.tsSite) ? state.tsSite : (daySh.length ? punchSite(daySh) : me.site_id);
+  const [ts, hist] = await Promise.all([api.myTimesheet(d, site), api.myTimesheets(from, today())]);
   hist.sort((a, b) => b.work_date.localeCompare(a.work_date));
   const weekStart = ymd(mondayOf(new Date()));
   const week = hist.filter((t) => t.work_date >= weekStart).reduce((s, t) => s + workedMinutes(t), 0);
   main.innerHTML = `${seg}<h1>Ma feuille d'heures</h1>
-    <section class="card"><label class="f">Jour<input type="date" id="tsd" value="${d}" max="${today()}"></label>${tsForm(ts)}</section>
+    <section class="card"><div class="grid2"><label class="f">Jour<input type="date" id="tsd" value="${d}" max="${today()}"></label>
+      ${choices.length > 1 ? `<label class="f">Boutique<select id="tss">${choices.map((c) => `<option value="${c}" ${c === site ? "selected" : ""}>${esc(siteName(c))}</option>`).join("")}</select></label>`
+        : `<p class="f">Boutique<b>${esc(siteName(site))}</b></p>`}</div>
+      ${tsForm(ts)}</section>
     <section class="list"><div class="row between"><h2>4 dernières semaines</h2><span class="mute">Cette semaine : <b>${dur(week)}</b></span></div>
-      ${hist.length ? `<table class="data stack"><thead><tr><th>Jour</th><th>Arrivée</th><th>Départ</th><th class="num">Pauses</th><th class="num">Total</th><th>Statut</th></tr></thead><tbody>
-      ${hist.map((t) => `<tr><td><a href="#heures" data-act="pick" data-d="${t.work_date}">${esc(shortDate(t.work_date))}</a></td><td>${hm(t.arrivee)}</td><td>${hm(t.depart)}</td>
-        <td class="num">${dur(pauseMinutes(t.pauses))}</td><td class="num"><b>${dur(workedMinutes(t))}</b></td><td>${t.valide ? tag(["Validée", "ok"]) : tag(["À valider", "wait"])}</td></tr>`).join("")}
+      ${hist.length ? `<table class="data stack"><thead><tr><th>Jour</th><th>Boutique</th><th>Arrivée</th><th>Départ</th><th class="num">Sur place</th><th class="num">Travail</th><th class="num">Pause</th><th>Repas</th><th>Statut</th></tr></thead><tbody>
+      ${hist.map((t) => `<tr><td><a href="#heures" data-act="pick" data-d="${t.work_date}" data-s="${t.site_id}">${esc(shortDate(t.work_date))}</a></td><td>${esc(siteName(t.site_id))}</td><td>${hm(t.arrivee)}</td><td>${hm(t.depart)}</td>
+        <td class="num">${dur(presenceMinutes(t))}</td><td class="num"><b>${dur(workedMinutes(t))}</b></td><td class="num">${dur(pauseMinutes(t.pauses))}</td><td>${meals(t)}</td>
+        <td>${t.valide ? tag(["Validée", "ok"]) : tag(["À valider", "wait"])}</td></tr>`).join("")}
       </tbody></table>` : `<div class="empty">Aucune feuille remplie ces 4 dernières semaines.</div>`}</section>`;
   main.querySelector("#tsd").onchange = (e) => { state.tsDate = e.target.value || today(); render(); };
-  bindTsForm(main, { user_id: me.id, site_id: me.site_id, work_date: d }, render);
-  actions(main, { ...nav, pick: (b) => { state.tsDate = b.dataset.d; render(); scrollTo(0, 0); } });
+  main.querySelector("#tss")?.addEventListener("change", (e) => { state.tsSite = e.target.value; render(); });
+  bindTsForm(main, { user_id: me.id, site_id: site, work_date: d }, render);
+  actions(main, { ...nav, pick: (b) => { state.tsDate = b.dataset.d; state.tsSite = b.dataset.s; render(); scrollTo(0, 0); } });
 }
 
+// Feuille quotidienne : une par boutique. Noufel voit les 3, un responsable seulement la sienne.
 async function heuresEquipe(main, seg, nav) {
   const site = curSite(), d = state.tsDate;
-  const [tsAll, sh] = await Promise.all([api.timesheets(null, d), api.shifts(site, d, d)]);
-  // Une personne venue en renfort garde sa feuille dans sa boutique : on la retrouve par la personne.
-  const ts = tsAll.filter((t) => !site || t.site_id === site || sh.some((s) => s.user_id === t.user_id));
-  const ids = [...new Set([...ts.map((t) => t.user_id), ...sh.map((s) => s.user_id)])];
-  const rows = ids.map((id) => ({ id, t: ts.find((x) => x.user_id === id), s: sh.find((x) => x.user_id === id), all: sh.filter((x) => x.user_id === id) }))
-    .sort((a, b) => (a.s?.debut || "99").localeCompare(b.s?.debut || "99"));
-  const total = ts.reduce((s, t) => s + workedMinutes(t), 0);
-  main.innerHTML = `${seg}<div class="row between"><h1>Heures du ${esc(shortDate(d))}</h1>
+  const [ts, sh] = await Promise.all([api.timesheets(site, d), api.shifts(site, d, d)]);
+  const list = site ? [site] : sites.map((s) => s.id);
+  const sheetFor = (sid) => {
+    const T = ts.filter((t) => t.site_id === sid), S = sh.filter((s) => s.site_id === sid);
+    return [...new Set([...T.map((t) => t.user_id), ...S.map((s) => s.user_id)])].map((id) => ({
+      id, t: T.find((x) => x.user_id === id), all: S.filter((x) => x.user_id === id).sort((a, b) => a.debut.localeCompare(b.debut)),
+    })).sort((a, b) => (a.all[0]?.debut || a.t?.arrivee || "99").localeCompare(b.all[0]?.debut || b.t?.arrivee || "99"));
+  };
+  main.innerHTML = `${seg}<div class="row between"><h1>Feuille du ${esc(numDate(d))}</h1>
       <div class="row"><button class="btn ghost small" data-act="prev" aria-label="Jour précédent">←</button><input type="date" id="tsd" value="${d}" style="width:auto"><button class="btn ghost small" data-act="next" aria-label="Jour suivant">→</button></div></div>
-    <p class="mute">${rows.length} personne(s) · ${dur(total)} travaillées au total · ${ts.filter((t) => t.valide).length} feuille(s) validée(s)</p>
-    ${rows.length ? `<table class="data stack"><thead><tr><th>Personne</th><th>Prévu</th><th>Arrivée</th><th>Départ</th><th class="num">Pauses</th><th class="num">Total</th><th>Aliments</th><th></th></tr></thead><tbody>
-    ${rows.map(({ id, t, s, all }) => `<tr><td><b>${esc(pname(id))}</b>${site ? "" : `<br><span class="mute">${esc(siteName((t || s).site_id))}</span>`}</td>
-      <td>${all.length ? all.map((x) => `${hm(x.debut)}–${hm(x.fin)}`).join("<br>") : "—"}</td><td>${t ? hm(t.arrivee) : tag(["Non remplie", "wait"])}</td><td>${t ? hm(t.depart) : ""}</td>
-      <td class="num">${t ? dur(pauseMinutes(t.pauses)) : ""}</td><td class="num"><b>${t ? dur(workedMinutes(t)) : ""}</b></td>
-      <td>${t ? esc((t.aliments || []).join(", ")) : ""}${t?.note ? `<br><span class="mute">${esc(t.note)}</span>` : ""}</td>
-      <td><div class="row">${t ? (t.valide ? `<button class="btn ghost small" data-act="unval" data-id="${t.id}">Annuler validation</button>` : `<button class="btn mint small" data-act="val" data-id="${t.id}">Valider</button>`) : ""}
-        <button class="btn ghost small" data-act="edit" data-u="${id}">${t ? "Corriger" : "Remplir"}</button></div></td></tr>`).join("")}
-    </tbody></table>` : `<div class="empty">Personne au planning et aucune feuille ce jour-là.</div>`}
-    ${ts.some((t) => !t.valide) ? `<button class="btn" data-act="valall">Valider toutes les feuilles du jour</button>` : ""}`;
+    <div class="row"><button class="btn" data-act="pdf">Exporter en PDF</button>${ts.some((t) => !t.valide) ? `<button class="btn mint" data-act="valall">Valider toutes les feuilles</button>` : ""}</div>
+    ${list.map((sid) => { const rows = sheetFor(sid), tot = sumTs(rows.filter((r) => r.t).map((r) => r.t));
+      return `<section class="list"><div class="row between"><h2>${esc(sites.find((s) => s.id === sid)?.nom || siteName(sid))}</h2><span class="mute">${rows.length} personne(s) · travail ${dur(tot.trav)}</span></div>
+      ${rows.length ? `<table class="data stack"><thead><tr><th>Employé</th><th>Prévu</th><th>Arrivée</th><th>Départ</th><th class="num">Sur place</th><th class="num">Travail</th><th class="num">Pause</th><th>Repas consommé</th><th></th></tr></thead><tbody>
+      ${rows.map(({ id, t, all }) => `<tr><td><b>${esc(pname(id))}</b></td>
+        <td>${all.length ? all.map((x) => `${hm(x.debut)}–${hm(x.fin)}`).join("<br>") : "—"}</td>
+        <td>${t ? hm(t.arrivee) || "—" : tag(["Non remplie", "wait"])}</td><td>${t ? hm(t.depart) || "—" : ""}</td>
+        <td class="num">${t ? dur(presenceMinutes(t)) : ""}</td><td class="num"><b>${t ? dur(workedMinutes(t)) : ""}</b></td><td class="num">${t ? dur(pauseMinutes(t.pauses)) : ""}</td>
+        <td>${t ? meals(t) : ""}${t?.note ? `<br><span class="mute">${esc(t.note)}</span>` : ""}</td>
+        <td><div class="row">${t ? (t.valide ? `<button class="btn ghost small" data-act="unval" data-id="${t.id}">Annuler validation</button>` : `<button class="btn mint small" data-act="val" data-id="${t.id}">Valider</button>`) : ""}
+          <button class="btn ghost small" data-act="edit" data-u="${id}" data-s="${sid}">${t ? "Corriger" : "Remplir"}</button></div></td></tr>`).join("")}
+      </tbody></table>` : `<div class="empty">Personne au planning et aucune feuille ce jour-là.</div>`}</section>`; }).join("")}`;
   main.querySelector("#tsd").onchange = (e) => { state.tsDate = e.target.value || today(); render(); };
   const shift = (n) => { state.tsDate = ymd(addDays(parseYmd(d), n)); render(); };
   actions(main, {
@@ -411,32 +456,51 @@ async function heuresEquipe(main, seg, nav) {
     val: async (b) => { await run(() => api.validateTimesheet(b.dataset.id, true), "Validée"); render(); },
     unval: async (b) => { await run(() => api.validateTimesheet(b.dataset.id, false)); render(); },
     valall: async () => { for (const t of ts.filter((x) => !x.valide)) await api.validateTimesheet(t.id, true); toast("Toutes validées"); render(); },
+    pdf: () => exportPdf(`Feuille d'heures du ${numDate(d)}`, list.map((sid) => ({
+      name: sites.find((s) => s.id === sid)?.nom || siteName(sid),
+      head: ["Employé", "Prévu", "Arrivée", "Départ", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validée"],
+      rows: sheetFor(sid).map(({ id, t, all }) => [pname(id), all.map((x) => `${hm(x.debut)}-${hm(x.fin)}`).join(" / ") || "-", t ? hm(t.arrivee) || "-" : "non remplie", t ? hm(t.depart) || "-" : "-",
+        t ? dur(presenceMinutes(t)) : "-", t ? dur(workedMinutes(t)) : "-", t ? dur(pauseMinutes(t.pauses)) : "-", t ? t.plats || 0 : "-", t ? t.boissons || 0 : "-", t?.valide ? "oui" : "non"]),
+    })).filter((s) => s.rows.length), `heures-${d}.pdf`).catch(() => toast("Export PDF impossible")),
     edit: (b) => {
-      const id = b.dataset.u, t = ts.find((x) => x.user_id === id), p = person(id);
-      openSheet(`<div class="row between"><h2>${esc(pname(id))} · ${esc(shortDate(d))}</h2><button class="btn ghost small" data-close>Fermer</button></div>${tsForm(t, p?.prenom)}`,
-        (panel) => bindTsForm(panel, { user_id: id, site_id: p?.site_id || t?.site_id, work_date: d }, () => { closeSheet(); render(); }));
+      const id = b.dataset.u, sid = b.dataset.s, t = ts.find((x) => x.user_id === id && x.site_id === sid), p = person(id);
+      openSheet(`<div class="row between"><h2>${esc(pname(id))} · ${esc(siteName(sid))} · ${esc(shortDate(d))}</h2><button class="btn ghost small" data-close>Fermer</button></div>${tsForm(t, p?.prenom)}`,
+        (panel) => bindTsForm(panel, { user_id: id, site_id: sid, work_date: d }, () => { closeSheet(); render(); }));
     },
   });
 }
 
+// Mensuel : mêmes informations que la feuille du jour, en totaux par employé et par boutique.
 async function heuresMois(main, seg, nav) {
   const site = curSite(), [y, m] = state.month.split("-").map(Number);
   const from = `${state.month}-01`, to = ymd(new Date(y, m, 0));
   const ts = await api.timesheets(site, from, to);
-  const by = {};
-  ts.forEach((t) => { const r = (by[t.user_id] ||= { jours: 0, min: 0, val: 0 }); r.jours++; r.min += workedMinutes(t); if (t.valide) r.val++; });
-  const rows = Object.entries(by).sort((a, b) => pname(a[0]).localeCompare(pname(b[0])));
-  const csv = ["Personne;Boutique;Jours;Heures;Feuilles validées", ...rows.map(([id, r]) =>
-    `${pname(id)};${siteName(person(id)?.site_id)};${r.jours};${(r.min / 60).toFixed(2).replace(".", ",")};${r.val}`)].join("\n");
-  main.innerHTML = `${seg}<div class="row between"><h1>Récap du mois</h1><input type="month" id="mo" value="${state.month}" style="width:auto"></div>
-    ${rows.length ? `<table class="data stack"><thead><tr><th>Personne</th><th>Boutique</th><th class="num">Jours</th><th class="num">Heures</th><th class="num">Validées</th></tr></thead><tbody>
-      ${rows.map(([id, r]) => `<tr><td><b>${esc(pname(id))}</b></td><td>${esc(siteName(person(id)?.site_id))}</td><td class="num">${r.jours}</td><td class="num"><b>${dur(r.min)}</b></td><td class="num">${r.val}/${r.jours}</td></tr>`).join("")}
-    </tbody></table>
-    <div class="row"><button class="btn" data-act="dl">Télécharger (tableur)</button><button class="btn ghost" data-act="copy">Copier le tableau</button></div>`
-    : `<div class="empty">Aucune feuille d'heures ce mois-ci.</div>`}`;
+  const list = site ? [site] : sites.map((s) => s.id);
+  const label = new Date(y, m - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+  const sheetFor = (sid) => {
+    const by = {};
+    ts.filter((t) => t.site_id === sid).forEach((t) => (by[t.user_id] ||= []).push(t));
+    return Object.entries(by).map(([id, l]) => ({ id, r: sumTs(l) })).sort((a, b) => pname(a.id).localeCompare(pname(b.id)));
+  };
+  const head = ["Employé", "Jours", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validées"];
+  const cells = ({ id, r }) => [pname(id), r.jours, dur(r.pres), dur(r.trav), dur(r.pause), r.plats, r.boissons, `${r.val}/${r.jours}`];
+  const footFor = (rows) => { const t = rows.reduce((a, { r }) => ({ jours: a.jours + r.jours, pres: a.pres + r.pres, trav: a.trav + r.trav, pause: a.pause + r.pause, plats: a.plats + r.plats, boissons: a.boissons + r.boissons, val: a.val + r.val }), { jours: 0, pres: 0, trav: 0, pause: 0, plats: 0, boissons: 0, val: 0 });
+    return ["Total", t.jours, dur(t.pres), dur(t.trav), dur(t.pause), t.plats, t.boissons, `${t.val}/${t.jours}`]; };
+  const csv = [["Boutique", ...head].join(";"), ...list.flatMap((sid) => sheetFor(sid).map((row) => [siteName(sid), ...cells(row)].join(";")))].join("\n");
+  main.innerHTML = `${seg}<div class="row between"><h1>${esc(label.charAt(0).toUpperCase() + label.slice(1))}</h1><input type="month" id="mo" value="${state.month}" style="width:auto"></div>
+    <div class="row"><button class="btn" data-act="pdf">Exporter en PDF</button><button class="btn ghost" data-act="dl">Tableur (CSV)</button><button class="btn ghost" data-act="copy">Copier</button></div>
+    ${list.map((sid) => { const rows = sheetFor(sid);
+      return `<section class="list"><h2>${esc(sites.find((s) => s.id === sid)?.nom || siteName(sid))}</h2>
+      ${rows.length ? `<table class="data stack"><thead><tr>${head.map((h, i) => `<th class="${i ? "num" : ""}">${h}</th>`).join("")}</tr></thead><tbody>
+        ${rows.map((row) => `<tr>${cells(row).map((c, i) => `<td class="${i ? "num" : ""}">${i ? esc(c) : `<b>${esc(c)}</b>`}</td>`).join("")}</tr>`).join("")}
+        <tr>${footFor(rows).map((c, i) => `<td class="${i ? "num" : ""}"><b>${esc(c)}</b></td>`).join("")}</tr>
+      </tbody></table>` : `<div class="empty">Aucune feuille ce mois-ci.</div>`}</section>`; }).join("")}`;
   main.querySelector("#mo").onchange = (e) => { state.month = e.target.value || today().slice(0, 7); render(); };
   actions(main, {
     ...nav,
+    pdf: () => exportPdf(`Heures du mois : ${label}`, list.map((sid) => { const rows = sheetFor(sid);
+      return { name: sites.find((s) => s.id === sid)?.nom || siteName(sid), head, rows: rows.map(cells), foot: footFor(rows) }; }).filter((s) => s.rows.length),
+      `heures-${state.month}.pdf`).catch(() => toast("Export PDF impossible")),
     dl: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" })); a.download = `heures-${state.month}.csv`; a.click(); },
     copy: async () => { try { await navigator.clipboard.writeText(csv.replaceAll(";", "\t")); toast("Copié, colle-le dans Excel"); } catch { toast("Copie impossible"); } },
   });

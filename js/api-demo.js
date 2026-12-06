@@ -44,7 +44,7 @@ function seed() {
   const yest = ymd(addDays(today, -1));
   shifts.filter((s) => s.work_date === yest).forEach((s, i) => {
     timesheets.push({ id: uid(), user_id: s.user_id, site_id: s.site_id, work_date: yest, arrivee: s.debut, depart: s.fin,
-      pauses: [{ debut: "15:30", fin: "15:50" }], aliments: i % 2 ? ["Bubble tea mangue"] : ["Bubble tea taro", "Gaufre"], note: "", valide: i % 3 === 0 });
+      pauses: [{ debut: "15:30", fin: "15:45" }], plats: i % 3 === 0 ? 1 : 0, boissons: 1 + (i % 2), aliments: [], note: "", valide: i % 3 === 0 });
   });
 
   const by = (n) => people.find((p) => p.prenom === n);
@@ -108,16 +108,16 @@ export class DemoApi {
   isEmployee(id) { const p = this.db.people.find((x) => x.id === id); return !!p && p.actif && p.role === "employe"; }
 
   // Feuilles d'heures
-  async myTimesheet(date) { return this.db.timesheets.find((t) => t.user_id === this.me.id && t.work_date === date) || null; }
+  async myTimesheet(date, site) { return this.db.timesheets.find((t) => t.user_id === this.me.id && t.work_date === date && t.site_id === site) || null; }
   async myTimesheets(from, to) { return this.db.timesheets.filter((t) => t.user_id === this.me.id && t.work_date >= from && t.work_date <= to); }
   async timesheets(site, from, to = from) {
-    const lent = (t) => this.db.shifts.some((s) => s.user_id === t.user_id && s.work_date === t.work_date && this.manages(s.site_id));
-    return this.db.timesheets.filter((t) => (this.manages(t.site_id) || lent(t)) && (!site || t.site_id === site) && t.work_date >= from && t.work_date <= to);
+    return this.db.timesheets.filter((t) => this.manages(t.site_id) && (!site || t.site_id === site) && t.work_date >= from && t.work_date <= to);
   }
   async saveTimesheet(row) {
-    const ex = this.db.timesheets.find((t) => t.user_id === row.user_id && t.work_date === row.work_date);
-    const mine = row.user_id === this.me.id;
-    this.guard((mine && !(ex && ex.valide)) || this.manages(row.site_id));
+    const ex = this.db.timesheets.find((t) => t.user_id === row.user_id && t.work_date === row.work_date && t.site_id === row.site_id);
+    const mine = row.user_id === this.me.id && !(ex && ex.valide)
+      && (row.site_id === this.me.site_id || this.db.shifts.some((s) => s.user_id === row.user_id && s.work_date === row.work_date && s.site_id === row.site_id));
+    this.guard(mine || this.manages(row.site_id));
     if (ex) Object.assign(ex, row); else this.db.timesheets.push({ id: uid(), valide: false, ...row });
     this.save();
   }

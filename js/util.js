@@ -12,6 +12,7 @@ const toMin = (t) => { const [h, m] = hm(t).split(":").map(Number); return h * 6
 const span = (a, b) => { if (!a || !b) return 0; let d = toMin(b) - toMin(a); if (d < 0) d += 1440; return d; };
 export const pauseMinutes = (pauses = []) => pauses.reduce((s, p) => s + span(p.debut, p.fin), 0);
 export const workedMinutes = (t) => (t && t.arrivee && t.depart ? Math.max(0, span(t.arrivee, t.depart) - pauseMinutes(t.pauses)) : 0);
+export const presenceMinutes = (t) => (t && t.arrivee && t.depart ? span(t.arrivee, t.depart) : 0);
 export const shiftMinutes = (s) => span(s.debut, s.fin);
 export const dur = (min) => `${Math.floor(min / 60)} h ${pad(min % 60)}`;
 

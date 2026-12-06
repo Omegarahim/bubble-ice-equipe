@@ -342,3 +342,24 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke execute on function public.staff_directory(), public.busy_slots(uuid[], date, date) from public, anon;
 grant execute on function public.staff_directory(), public.busy_slots(uuid[], date, date) to authenticated;
+
+-- =====================================================================
+-- Feuilles d'heures : une par personne, par jour ET par boutique ; plats et boissons comptés
+-- =====================================================================
+alter table public.timesheets add column if not exists plats int not null default 0 check (plats >= 0);
+alter table public.timesheets add column if not exists boissons int not null default 0 check (boissons >= 0);
+alter table public.timesheets drop constraint if exists timesheets_user_id_work_date_key;
+create unique index if not exists timesheets_user_date_site on public.timesheets (user_id, work_date, site_id);
+
+create or replace function public.works_at(u uuid, d date, s text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from shifts where user_id = u and work_date = d and site_id = s)
+$$;
+revoke execute on function public.works_at(uuid, date, text) from public, anon;
+grant execute on function public.works_at(uuid, date, text) to authenticated;
+
+alter policy ts_insert on public.timesheets
+  with check ((user_id = auth.uid() and not valide and (site_id = public.my_site() or public.works_at(user_id, work_date, site_id)))
+              or public.manages_site(site_id));
+alter policy ts_read on public.timesheets
+  using (user_id = auth.uid() or public.manages_site(site_id));
