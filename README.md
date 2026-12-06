@@ -8,8 +8,8 @@ Une fois Supabase branché, toutes les données sont partagées et protégées.
 
 | Dossier | Rôle |
 |---|---|
-| `app/` | Le site lui-même (à mettre sur GitHub Pages). Aucun outil de compilation. |
-| `app/js/config.js` | Le seul fichier à modifier : URL et clé publique Supabase. |
+| racine (`index.html`, `js/`…) | Le site lui-même (à mettre sur GitHub Pages). Aucun outil de compilation. |
+| `js/config.js` | Le seul fichier à modifier : URL et clé publique Supabase. |
 | `supabase/schema.sql` | Tables + règles d'accès (qui voit quoi). |
 | `supabase/functions/admin-users/` | Fonction serveur qui crée les comptes, codes et PIN. |
 
@@ -43,9 +43,9 @@ Si c'est **le patron** qui perd son PIN : écran de connexion → « Première i
 6. **Project Settings → API** : noter l'URL du projet et la clé **anon public**.
 
 ### 2. Le site
-1. Ouvrir `app/js/config.js` et y coller l'URL et la clé anon (elles sont faites pour être publiques).
-2. Créer un dépôt GitHub, y mettre le contenu du dossier `app/` (dans ce dépôt : `docs/`).
-3. **Settings → Pages** : Source « Deploy from a branch », branche `main`, dossier `/docs`.
+1. Ouvrir `js/config.js` et y coller l'URL et la clé anon (elles sont faites pour être publiques).
+2. Créer un dépôt GitHub, y mettre le contenu du dossier `app/` (dans ce dépôt : la racine).
+3. **Settings → Pages** : Source « Deploy from a branch », branche `main`, dossier `/ (root)`.
 4. Le site est en ligne à `https://<votre-compte>.github.io/<dépôt>/`.
 
 ### 3. Premier lancement
