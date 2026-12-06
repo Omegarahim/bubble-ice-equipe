@@ -1,0 +1,308 @@
+-- =====================================================================
+-- Bubble Ice : base de données Supabase
+-- À coller tel quel dans Supabase > SQL Editor > New query > Run.
+-- Le script peut être relancé : il ne recrée que ce qui manque.
+-- =====================================================================
+
+-- ---------- Boutiques ------------------------------------------------
+create table if not exists public.sites (
+  id            text primary key,              -- 'roubaix', 'lille', 'lens'
+  nom           text not null,
+  email_arrets  text not null default ''       -- adresse qui reçoit les arrêts maladie
+);
+
+insert into public.sites (id, nom) values
+  ('roubaix', 'Bubble Ice Roubaix'),
+  ('lille',   'Bubble Ice Lille'),
+  ('lens',    'Bubble Ice Lens')
+on conflict (id) do nothing;
+
+-- ---------- Profils (1 par personne, lié au compte de connexion) ----
+create table if not exists public.profiles (
+  id          uuid primary key references auth.users(id) on delete cascade,
+  code        text unique not null,            -- code personnel, ex. LIL-4821
+  prenom      text not null,
+  nom         text not null default '',
+  role        text not null check (role in ('patron','responsable','employe')),
+  site_id     text references public.sites(id),
+  actif       boolean not null default true,
+  created_at  timestamptz not null default now()
+);
+
+-- ---------- Fonctions d'aide pour les règles d'accès -----------------
+create or replace function public.my_role() returns text
+language sql stable security definer set search_path = public as $$
+  select role from profiles where id = auth.uid() and actif
+$$;
+
+create or replace function public.my_site() returns text
+language sql stable security definer set search_path = public as $$
+  select site_id from profiles where id = auth.uid() and actif
+$$;
+
+-- vrai si l'utilisateur connecté gère cette boutique (patron = toutes)
+create or replace function public.manages_site(s text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from profiles
+    where id = auth.uid() and actif
+      and (role = 'patron' or (role = 'responsable' and site_id = s))
+  )
+$$;
+
+-- vrai si l'utilisateur connecté gère cette personne
+create or replace function public.manages_user(u uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles p where p.id = u and public.manages_site(p.site_id))
+$$;
+
+-- ---------- Feuilles d'heures -----------------------------------------
+create table if not exists public.timesheets (
+  id            uuid primary key default gen_random_uuid(),
+  user_id       uuid not null references public.profiles(id) on delete cascade,
+  site_id       text not null references public.sites(id),
+  work_date     date not null,
+  arrivee       time,
+  depart        time,
+  pauses        jsonb not null default '[]',   -- [{"debut":"15:00","fin":"15:20"}]
+  aliments      jsonb not null default '[]',   -- ["Bubble tea taro", "Gaufre"]
+  note          text not null default '',
+  valide        boolean not null default false,
+  valide_par    uuid references public.profiles(id),
+  updated_at    timestamptz not null default now(),
+  unique (user_id, work_date)
+);
+
+-- ---------- Planning ----------------------------------------------------
+create table if not exists public.shifts (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references public.profiles(id) on delete cascade,
+  site_id     text not null references public.sites(id),
+  work_date   date not null,
+  debut       time not null,
+  fin         time not null,
+  poste       text not null default '',
+  unique (user_id, work_date)
+);
+
+-- ---------- Messages / notifications ----------------------------------
+create table if not exists public.messages (
+  id          uuid primary key default gen_random_uuid(),
+  sender_id   uuid references public.profiles(id) on delete set null,
+  sender_nom  text not null default '',
+  kind        text not null check (kind in ('individuel','general','dispo','systeme')),
+  titre       text not null,
+  corps       text not null default '',
+  ref_date    date,
+  site_id     text references public.sites(id),
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.message_recipients (
+  message_id  uuid not null references public.messages(id) on delete cascade,
+  user_id     uuid not null references public.profiles(id) on delete cascade,
+  read_at     timestamptz,
+  reponse     text,                              -- pour 'dispo' : 'oui' / 'non'
+  primary key (message_id, user_id)
+);
+
+-- ---------- Demandes (matériel, tenue, problème…) ---------------------
+create table if not exists public.requests (
+  id            uuid primary key default gen_random_uuid(),
+  user_id       uuid not null references public.profiles(id) on delete cascade,
+  site_id       text not null references public.sites(id),
+  categorie     text not null check (categorie in ('materiel','tenue','probleme','autre')),
+  destinataire  text not null default 'responsable' check (destinataire in ('responsable','patron')),
+  sujet         text not null,
+  details       text not null default '',
+  statut        text not null default 'ouverte' check (statut in ('ouverte','en_cours','traitee')),
+  reponse       text not null default '',
+  created_at    timestamptz not null default now()
+);
+
+-- ---------- Absences / congés / arrêts --------------------------------
+create table if not exists public.absences (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null references public.profiles(id) on delete cascade,
+  site_id      text not null references public.sites(id),
+  type         text not null check (type in ('conge','absence','maladie')),
+  date_debut   date not null,
+  date_fin     date not null,
+  motif        text not null default '',
+  statut       text not null default 'en_attente'
+               check (statut in ('en_attente','acceptee','refusee','signalee')),
+  reponse      text not null default '',
+  decided_by   uuid references public.profiles(id),
+  created_at   timestamptz not null default now(),
+  check (date_fin >= date_debut)
+);
+
+-- =====================================================================
+-- Règles d'accès (Row Level Security)
+-- employé : seulement ses propres données
+-- responsable : sa boutique ; patron : tout
+-- =====================================================================
+alter table public.sites              enable row level security;
+alter table public.profiles           enable row level security;
+alter table public.timesheets         enable row level security;
+alter table public.shifts             enable row level security;
+alter table public.messages           enable row level security;
+alter table public.message_recipients enable row level security;
+alter table public.requests           enable row level security;
+alter table public.absences           enable row level security;
+
+drop policy if exists sites_read on public.sites;
+create policy sites_read on public.sites for select to authenticated using (true);
+drop policy if exists sites_patron on public.sites;
+create policy sites_patron on public.sites for update to authenticated using (public.my_role() = 'patron');
+
+drop policy if exists profiles_read on public.profiles;
+create policy profiles_read on public.profiles for select to authenticated
+  using (id = auth.uid() or public.manages_site(site_id));
+-- création / modification des comptes : uniquement par la fonction admin-users (clé service)
+
+drop policy if exists ts_read on public.timesheets;
+create policy ts_read on public.timesheets for select to authenticated
+  using (user_id = auth.uid() or public.manages_site(site_id));
+drop policy if exists ts_insert on public.timesheets;
+create policy ts_insert on public.timesheets for insert to authenticated
+  with check ((user_id = auth.uid() and site_id = public.my_site() and not valide)
+              or public.manages_site(site_id));
+drop policy if exists ts_update on public.timesheets;
+create policy ts_update on public.timesheets for update to authenticated
+  using ((user_id = auth.uid() and not valide) or public.manages_site(site_id))
+  with check ((user_id = auth.uid() and not valide) or public.manages_site(site_id));
+
+drop policy if exists sh_read on public.shifts;
+create policy sh_read on public.shifts for select to authenticated
+  using (user_id = auth.uid() or public.manages_site(site_id));
+drop policy if exists sh_write on public.shifts;
+create policy sh_write on public.shifts for all to authenticated
+  using (public.manages_site(site_id)) with check (public.manages_site(site_id) and public.manages_user(user_id));
+
+drop policy if exists msg_read on public.messages;
+create policy msg_read on public.messages for select to authenticated
+  using (sender_id = auth.uid() or public.my_role() = 'patron'
+         or exists (select 1 from message_recipients r where r.message_id = messages.id and r.user_id = auth.uid()));
+
+drop policy if exists mr_read on public.message_recipients;
+create policy mr_read on public.message_recipients for select to authenticated
+  using (user_id = auth.uid() or public.manages_user(user_id));
+drop policy if exists mr_update on public.message_recipients;
+create policy mr_update on public.message_recipients for update to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+drop policy if exists rq_read on public.requests;
+create policy rq_read on public.requests for select to authenticated
+  using (user_id = auth.uid()
+         or public.my_role() = 'patron'
+         or (destinataire = 'responsable' and public.manages_site(site_id)));
+drop policy if exists rq_insert on public.requests;
+create policy rq_insert on public.requests for insert to authenticated
+  with check (user_id = auth.uid() and site_id = public.my_site() and statut = 'ouverte' and reponse = '');
+drop policy if exists rq_update on public.requests;
+create policy rq_update on public.requests for update to authenticated
+  using (public.my_role() = 'patron' or (destinataire = 'responsable' and public.manages_site(site_id)));
+
+drop policy if exists ab_read on public.absences;
+create policy ab_read on public.absences for select to authenticated
+  using (user_id = auth.uid() or public.manages_site(site_id));
+drop policy if exists ab_insert on public.absences;
+create policy ab_insert on public.absences for insert to authenticated
+  with check (user_id = auth.uid() and site_id = public.my_site()
+              and ((type = 'maladie' and statut = 'signalee') or (type <> 'maladie' and statut = 'en_attente')));
+drop policy if exists ab_update on public.absences;
+create policy ab_update on public.absences for update to authenticated
+  using (public.manages_site(site_id));
+
+-- =====================================================================
+-- Fonctions appelées par l'appli
+-- =====================================================================
+
+-- Envoi d'un message. cible : 'un' | 'site' | 'tous' | 'libres'
+-- 'libres' = employés sans créneau au planning et sans absence ce jour-là.
+create or replace function public.send_message(
+  cible text, titre text, corps text,
+  p_user uuid default null, p_site text default null, p_date date default null
+) returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  me profiles;
+  msg_id uuid;
+  n int;
+  k text;
+begin
+  select * into me from profiles where id = auth.uid() and actif;
+  if me is null or me.role = 'employe' then raise exception 'Accès refusé'; end if;
+  if me.role = 'responsable' then p_site := me.site_id; end if;   -- un responsable reste sur sa boutique
+  k := case cible when 'un' then 'individuel' when 'libres' then 'dispo' else 'general' end;
+  if cible = 'libres' and p_date is null then raise exception 'Date manquante'; end if;
+
+  insert into messages (sender_id, sender_nom, kind, titre, corps, ref_date, site_id)
+  values (me.id, me.prenom, k, titre, corps, p_date, p_site) returning id into msg_id;
+
+  insert into message_recipients (message_id, user_id)
+  select msg_id, p.id from profiles p
+  where p.actif and p.id <> me.id and p.role <> 'patron' and public.manages_site(p.site_id)
+    and (p_site is null or p.site_id = p_site)
+    and case cible
+      when 'un'     then p.id = p_user
+      when 'site'   then true
+      when 'tous'   then true
+      when 'libres' then p.role = 'employe'
+        and not exists (select 1 from shifts s where s.user_id = p.id and s.work_date = p_date)
+        and not exists (select 1 from absences a where a.user_id = p.id and a.statut in ('acceptee','signalee')
+                        and p_date between a.date_debut and a.date_fin)
+      else false end;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- Décision sur une demande d'absence + notification à l'employé
+create or replace function public.decide_absence(p_id uuid, p_statut text, p_reponse text default '')
+returns void language plpgsql security definer set search_path = public as $$
+declare a absences; msg_id uuid;
+begin
+  select * into a from absences where id = p_id;
+  if a is null or not public.manages_site(a.site_id) then raise exception 'Accès refusé'; end if;
+  if p_statut not in ('acceptee','refusee') then raise exception 'Statut invalide'; end if;
+  update absences set statut = p_statut, reponse = coalesce(p_reponse,''), decided_by = auth.uid() where id = p_id;
+  insert into messages (sender_id, sender_nom, kind, titre, corps, ref_date, site_id)
+  values (auth.uid(), (select prenom from profiles where id = auth.uid()), 'systeme',
+          case p_statut when 'acceptee' then 'Absence acceptée' else 'Absence refusée' end,
+          'Du ' || to_char(a.date_debut,'DD/MM/YYYY') || ' au ' || to_char(a.date_fin,'DD/MM/YYYY')
+            || case when coalesce(p_reponse,'') <> '' then E'\n' || p_reponse else '' end,
+          a.date_debut, a.site_id)
+  returning id into msg_id;
+  insert into message_recipients (message_id, user_id) values (msg_id, a.user_id);
+end $$;
+
+-- Réponse à une demande + notification
+create or replace function public.answer_request(p_id uuid, p_statut text, p_reponse text)
+returns void language plpgsql security definer set search_path = public as $$
+declare r requests; msg_id uuid;
+begin
+  select * into r from requests where id = p_id;
+  if r is null then raise exception 'Introuvable'; end if;
+  if not (public.my_role() = 'patron' or (r.destinataire = 'responsable' and public.manages_site(r.site_id))) then
+    raise exception 'Accès refusé';
+  end if;
+  update requests set statut = p_statut, reponse = coalesce(p_reponse,'') where id = p_id;
+  if coalesce(p_reponse,'') <> '' then
+    insert into messages (sender_id, sender_nom, kind, titre, corps, site_id)
+    values (auth.uid(), (select prenom from profiles where id = auth.uid()), 'systeme', 'Réponse : ' || r.sujet, p_reponse, r.site_id) returning id into msg_id;
+    insert into message_recipients (message_id, user_id) values (msg_id, r.user_id);
+  end if;
+end $$;
+
+grant execute on function public.send_message, public.decide_absence, public.answer_request to authenticated;
+
+-- Notifications en direct dans l'appli
+do $$ begin
+  alter publication supabase_realtime add table public.message_recipients;
+exception when others then null; end $$;
+
+-- Les fonctions internes ne sont pas appelables sans connexion
+revoke execute on function public.send_message, public.decide_absence, public.answer_request from public, anon;
+revoke execute on function public.my_role(), public.my_site(), public.manages_site(text), public.manages_user(uuid) from public, anon;
+grant execute on function public.my_role(), public.my_site(), public.manages_site(text), public.manages_user(uuid) to authenticated;

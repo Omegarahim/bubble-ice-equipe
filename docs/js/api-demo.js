@@ -1,0 +1,220 @@
+// Mode démo : même interface que api-supabase.js, mais les données vivent dans ce navigateur.
+// Les employés (hors Noufel, Mohammed, Bilal, Ryad) sont des noms d'exemple.
+import { ymd, addDays, parseYmd } from "./util.js";
+
+const KEY = "bubble-demo-v1";
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+const SITES = [
+  { id: "roubaix", nom: "Bubble Ice Roubaix", email_arrets: "" },
+  { id: "lille", nom: "Bubble Ice Lille", email_arrets: "" },
+  { id: "lens", nom: "Bubble Ice Lens", email_arrets: "" },
+];
+const STAFF = {
+  roubaix: ["Inès", "Yanis", "Sarah", "Adam", "Lina", "Rayan", "Chloé"],
+  lille: ["Nour", "Lucas", "Amira", "Hugo", "Maëlys", "Sofiane", "Jade"],
+  lens: ["Kenza", "Enzo", "Léa", "Ilyes", "Manon", "Walid"],
+};
+const PFX = { roubaix: "RBX", lille: "LIL", lens: "LNS" };
+const SLOTS = [["11:00", "17:00"], ["14:00", "20:00"], ["17:00", "23:00"], ["12:00", "19:00"]];
+
+function seed() {
+  const people = [];
+  const add = (prenom, role, site_id, code) =>
+    people.push({ id: uid(), code, pin: "123456", prenom, nom: "", role, site_id, actif: true });
+  add("Noufel", "patron", "roubaix", "PAT-0001");
+  add("Bilal", "responsable", "roubaix", "RBX-1000");
+  add("Mohammed", "responsable", "lille", "LIL-1000");
+  add("Ryad", "responsable", "lens", "LNS-1000");
+  for (const [s, names] of Object.entries(STAFF))
+    names.forEach((n, i) => add(n, "employe", s, `${PFX[s]}-${1001 + i}`));
+
+  const today = new Date();
+  const monday = addDays(today, -((today.getDay() + 6) % 7));
+  const shifts = [];
+  people.filter((p) => p.role !== "patron").forEach((p, i) => {
+    for (let d = 0; d < 14; d++) {
+      if ((i + d) % 7 === 2 || (i * 3 + d) % 7 === 5) continue; // 2 jours de repos
+      const [debut, fin] = SLOTS[(i + d) % SLOTS.length];
+      shifts.push({ id: uid(), user_id: p.id, site_id: p.site_id, work_date: ymd(addDays(monday, d)), debut, fin, poste: d % 3 ? "Comptoir" : "Préparation" });
+    }
+  });
+
+  const timesheets = [];
+  const yest = ymd(addDays(today, -1));
+  shifts.filter((s) => s.work_date === yest).forEach((s, i) => {
+    timesheets.push({ id: uid(), user_id: s.user_id, site_id: s.site_id, work_date: yest, arrivee: s.debut, depart: s.fin,
+      pauses: [{ debut: "15:30", fin: "15:50" }], aliments: i % 2 ? ["Bubble tea mangue"] : ["Bubble tea taro", "Gaufre"], note: "", valide: i % 3 === 0 });
+  });
+
+  const by = (n) => people.find((p) => p.prenom === n);
+  const messages = [], recipients = [];
+  const m1 = { id: uid(), sender_id: by("Noufel").id, sender_nom: "Noufel", kind: "general", titre: "Nouvelle carte d'hiver",
+    corps: "La nouvelle carte arrive lundi dans les 3 boutiques. Pensez à relire les fiches recettes avant votre service.", ref_date: null, site_id: null,
+    created_at: new Date(Date.now() - 86400000).toISOString() };
+  messages.push(m1);
+  people.filter((p) => p.role !== "patron").forEach((p) => recipients.push({ message_id: m1.id, user_id: p.id, read_at: null, reponse: null }));
+
+  const requests = [
+    { id: uid(), user_id: by("Nour").id, site_id: "lille", categorie: "tenue", destinataire: "responsable", sujet: "T-shirt taille M",
+      details: "Mon t-shirt est abîmé, j'en voudrais un nouveau en M.", statut: "ouverte", reponse: "", created_at: new Date(Date.now() - 7200000).toISOString() },
+    { id: uid(), user_id: by("Inès").id, site_id: "roubaix", categorie: "materiel", destinataire: "responsable", sujet: "Scelleuse qui chauffe mal",
+      details: "La scelleuse de gauche met longtemps à fermer les gobelets.", statut: "en_cours", reponse: "", created_at: new Date(Date.now() - 86400000 * 2).toISOString() },
+  ];
+  const absences = [
+    { id: uid(), user_id: by("Lucas").id, site_id: "lille", type: "conge", date_debut: ymd(addDays(today, 10)), date_fin: ymd(addDays(today, 14)),
+      motif: "Vacances en famille", statut: "en_attente", reponse: "", decided_by: null, created_at: new Date().toISOString() },
+    { id: uid(), user_id: by("Kenza").id, site_id: "lens", type: "absence", date_debut: ymd(addDays(today, 3)), date_fin: ymd(addDays(today, 3)),
+      motif: "Examen à la fac", statut: "en_attente", reponse: "", decided_by: null, created_at: new Date().toISOString() },
+  ];
+  return { sites: SITES, people, shifts, timesheets, messages, recipients, requests, absences, me: null };
+}
+
+export class DemoApi {
+  constructor() {
+    this.demo = true;
+    this.listeners = [];
+    try { this.db = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch { this.db = seed(); }
+  }
+  save() { try { localStorage.setItem(KEY, JSON.stringify(this.db)); } catch {} }
+  reset() { this.db = seed(); this.save(); }
+  get me() { return this.db.people.find((p) => p.id === this.db.me) || null; }
+  manages(site) { const m = this.me; return !!m && (m.role === "patron" || (m.role === "responsable" && m.site_id === site)); }
+  managesUser(id) { const p = this.db.people.find((x) => x.id === id); return !!p && this.manages(p.site_id); }
+  clean(p) { const { pin, ...rest } = p; return rest; }
+  guard(ok) { if (!ok) throw new Error("Accès refusé"); }
+
+  async session() { return this.me ? this.clean(this.me) : null; }
+  async login(code, pin) {
+    const p = this.db.people.find((x) => x.code === code.trim().toUpperCase() && x.pin === pin.trim() && x.actif);
+    if (!p) throw new Error("Code ou PIN incorrect");
+    this.db.me = p.id; this.save(); return this.clean(p);
+  }
+  async logout() { this.db.me = null; this.save(); }
+  onNotify(cb) { this.listeners.push(cb); }
+  notify() { this.listeners.forEach((f) => f()); }
+
+  async sites() { return this.db.sites; }
+  async updateSite(id, patch) { this.guard(this.me?.role === "patron"); Object.assign(this.db.sites.find((s) => s.id === id), patch); this.save(); }
+  async people(site) {
+    return this.db.people.filter((p) => (p.id === this.me.id || this.manages(p.site_id)) && (!site || p.site_id === site)).map((p) => this.clean(p));
+  }
+
+  // Feuilles d'heures
+  async myTimesheet(date) { return this.db.timesheets.find((t) => t.user_id === this.me.id && t.work_date === date) || null; }
+  async myTimesheets(from, to) { return this.db.timesheets.filter((t) => t.user_id === this.me.id && t.work_date >= from && t.work_date <= to); }
+  async timesheets(site, from, to = from) {
+    return this.db.timesheets.filter((t) => this.manages(t.site_id) && (!site || t.site_id === site) && t.work_date >= from && t.work_date <= to);
+  }
+  async saveTimesheet(row) {
+    const ex = this.db.timesheets.find((t) => t.user_id === row.user_id && t.work_date === row.work_date);
+    const mine = row.user_id === this.me.id;
+    this.guard((mine && !(ex && ex.valide)) || this.manages(row.site_id));
+    if (ex) Object.assign(ex, row); else this.db.timesheets.push({ id: uid(), valide: false, ...row });
+    this.save();
+  }
+  async validateTimesheet(id, valide) { const t = this.db.timesheets.find((x) => x.id === id); this.guard(this.manages(t.site_id)); t.valide = valide; this.save(); }
+
+  // Planning
+  async myShifts(from, to) { return this.db.shifts.filter((s) => s.user_id === this.me.id && s.work_date >= from && s.work_date <= to); }
+  async shifts(site, from, to) { return this.db.shifts.filter((s) => this.manages(s.site_id) && (!site || s.site_id === site) && s.work_date >= from && s.work_date <= to); }
+  async saveShift(row) {
+    this.guard(this.managesUser(row.user_id));
+    const ex = this.db.shifts.find((s) => s.user_id === row.user_id && s.work_date === row.work_date);
+    if (ex) Object.assign(ex, row); else this.db.shifts.push({ id: uid(), ...row });
+    this.save();
+  }
+  async deleteShift(id) { const s = this.db.shifts.find((x) => x.id === id); this.guard(s && this.manages(s.site_id)); this.db.shifts = this.db.shifts.filter((x) => x.id !== id); this.save(); }
+
+  // Messages
+  async inbox() {
+    return this.db.recipients.filter((r) => r.user_id === this.me.id)
+      .map((r) => ({ ...this.db.messages.find((m) => m.id === r.message_id), read_at: r.read_at, reponse: r.reponse }))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+  rec(id) { return this.db.recipients.find((r) => r.message_id === id && r.user_id === this.me.id); }
+  async markRead(id) { const r = this.rec(id); if (r && !r.read_at) { r.read_at = new Date().toISOString(); this.save(); } }
+  async answerDispo(id, rep) { const r = this.rec(id); r.reponse = rep; r.read_at ||= new Date().toISOString(); this.save(); }
+  async sent() {
+    const mine = this.db.messages.filter((m) => m.sender_id === this.me.id || this.me.role === "patron");
+    return mine.map((m) => ({ ...m, recipients: this.db.recipients.filter((r) => r.message_id === m.id) }))
+      .filter((m) => m.kind !== "systeme").sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+  freeOn(date, site) {
+    return this.db.people.filter((p) => p.actif && p.role === "employe" && this.manages(p.site_id) && (!site || p.site_id === site)
+      && !this.db.shifts.some((s) => s.user_id === p.id && s.work_date === date)
+      && !this.db.absences.some((a) => a.user_id === p.id && ["acceptee", "signalee"].includes(a.statut) && date >= a.date_debut && date <= a.date_fin));
+  }
+  async free(date, site) { return this.freeOn(date, this.me.role === "responsable" ? this.me.site_id : site).map((p) => this.clean(p)); }
+  post(kind, titre, corps, ids, ref_date = null, site_id = null) {
+    const m = { id: uid(), sender_id: this.me.id, sender_nom: this.me.prenom, kind, titre, corps, ref_date, site_id, created_at: new Date().toISOString() };
+    this.db.messages.push(m);
+    ids.forEach((u) => this.db.recipients.push({ message_id: m.id, user_id: u, read_at: null, reponse: null }));
+    this.save(); this.notify(); return ids.length;
+  }
+  async sendMessage({ cible, titre, corps, user, site, date }) {
+    this.guard(this.me.role !== "employe");
+    if (this.me.role === "responsable") site = this.me.site_id;
+    let ids;
+    if (cible === "libres") ids = this.freeOn(date, site).map((p) => p.id);
+    else ids = this.db.people.filter((p) => p.actif && p.id !== this.me.id && p.role !== "patron" && this.manages(p.site_id)
+      && (!site || p.site_id === site) && (cible !== "un" || p.id === user)).map((p) => p.id);
+    return this.post(cible === "un" ? "individuel" : cible === "libres" ? "dispo" : "general", titre, corps, ids, date || null, site || null);
+  }
+
+  // Demandes
+  async requests() {
+    const m = this.me;
+    return this.db.requests.filter((r) => r.user_id === m.id || m.role === "patron" || (r.destinataire === "responsable" && this.manages(r.site_id)))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+  async createRequest(r) {
+    this.db.requests.push({ id: uid(), user_id: this.me.id, site_id: this.me.site_id, statut: "ouverte", reponse: "", created_at: new Date().toISOString(), ...r });
+    this.save();
+  }
+  async answerRequest(id, statut, reponse) {
+    const r = this.db.requests.find((x) => x.id === id);
+    this.guard(this.me.role === "patron" || (r.destinataire === "responsable" && this.manages(r.site_id)));
+    r.statut = statut; r.reponse = reponse || "";
+    if (reponse) this.post("systeme", "Réponse : " + r.sujet, reponse, [r.user_id], null, r.site_id); else this.save();
+  }
+
+  // Absences
+  async absences() {
+    return this.db.absences.filter((a) => a.user_id === this.me.id || this.manages(a.site_id)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+  async createAbsence(a) {
+    this.db.absences.push({ id: uid(), user_id: this.me.id, site_id: this.me.site_id, statut: a.type === "maladie" ? "signalee" : "en_attente",
+      reponse: "", decided_by: null, created_at: new Date().toISOString(), ...a });
+    this.save();
+  }
+  async decideAbsence(id, statut, reponse) {
+    const a = this.db.absences.find((x) => x.id === id);
+    this.guard(this.manages(a.site_id));
+    a.statut = statut; a.reponse = reponse || ""; a.decided_by = this.me.id;
+    const f = (d) => parseYmd(d).toLocaleDateString("fr-FR");
+    this.post("systeme", statut === "acceptee" ? "Absence acceptée" : "Absence refusée",
+      `Du ${f(a.date_debut)} au ${f(a.date_fin)}` + (reponse ? "\n" + reponse : ""), [a.user_id], a.date_debut, a.site_id);
+  }
+
+  // Comptes
+  async createPerson({ prenom, nom, role, site_id }) {
+    this.guard(this.manages(site_id));
+    if (this.me.role !== "patron") role = "employe";
+    let code;
+    do code = `${PFX[site_id]}-${String(Math.floor(1000 + Math.random() * 9000))}`; while (this.db.people.some((p) => p.code === code));
+    const pin = String(Math.floor(100000 + Math.random() * 900000));
+    this.db.people.push({ id: uid(), code, pin, prenom, nom: nom || "", role, site_id, actif: true });
+    this.save(); return { code, pin };
+  }
+  async resetPin(id) {
+    const p = this.db.people.find((x) => x.id === id);
+    this.guard(this.manages(p.site_id) && (this.me.role === "patron" || p.role === "employe"));
+    p.pin = String(Math.floor(100000 + Math.random() * 900000)); this.save(); return { code: p.code, pin: p.pin };
+  }
+  async setActive(id, actif) {
+    const p = this.db.people.find((x) => x.id === id);
+    this.guard(this.manages(p.site_id) && (this.me.role === "patron" || p.role === "employe"));
+    p.actif = actif; this.save();
+  }
+}

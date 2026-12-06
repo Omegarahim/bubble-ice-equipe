@@ -1,0 +1,747 @@
+import { ymd, parseYmd, addDays, today, mondayOf, nowHM, hm, workedMinutes, pauseMinutes, shiftMinutes, dur, esc,
+  longDate, shortDate, numDate, ago } from "./util.js";
+import { DemoApi } from "./api-demo.js";
+import { createSupabaseApi } from "./api-supabase.js";
+
+const cfg = window.BUBBLE_CONFIG || {};
+const $app = document.getElementById("app");
+const $sheet = document.getElementById("sheet");
+const $toast = document.getElementById("toast");
+
+let api, me, sites = [], people = [], siteFilter = null, unread = 0, pending = 0, view = "accueil";
+const state = { week: mondayOf(new Date()), tsDate: today(), tsMode: "jour", month: today().slice(0, 7), msgTab: "envoyer", dmTab: "traiter" };
+
+const ROLE = { patron: "Patron", responsable: "Responsable", employe: "Employé·e" };
+const CAT = { materiel: "Matériel", tenue: "Tenue / t-shirt", probleme: "Problème", autre: "Autre" };
+const RQS = { ouverte: ["Ouverte", "wait"], en_cours: ["En cours", "info"], traitee: ["Traitée", "ok"] };
+const ABT = { conge: "Congé", absence: "Absence", maladie: "Arrêt maladie" };
+const ABS = { en_attente: ["En attente", "wait"], acceptee: ["Acceptée", "ok"], refusee: ["Refusée", "no"], signalee: ["Transmis", "info"] };
+const FOODS = ["Bubble tea", "Gaufre", "Crêpe", "Glace", "Smoothie", "Boisson", "Mochi"];
+const SLOTS = [["11:00", "17:00"], ["14:00", "20:00"], ["17:00", "23:00"], ["12:00", "19:00"]];
+
+const isMgr = () => me && me.role !== "employe";
+const curSite = () => (me.role === "patron" ? siteFilter : me.site_id);
+const siteName = (id) => (sites.find((s) => s.id === id)?.nom || "").replace("Bubble Ice ", "") || "—";
+const person = (id) => people.find((p) => p.id === id) || (me.id === id ? me : null);
+const pname = (id) => { const p = person(id); return p ? `${p.prenom}${p.nom ? " " + p.nom : ""}` : "—"; };
+const tag = ([t, c]) => `<span class="tag ${c}">${esc(t)}</span>`;
+
+/* ---------------- Utilitaires d'interface ---------------- */
+let toastT;
+function toast(msg) { $toast.textContent = msg; $toast.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => $toast.classList.remove("show"), 2600); }
+async function run(fn, okMsg) {
+  try { const r = await fn(); if (okMsg) toast(okMsg); return r; } catch (e) { toast(e.message || "Erreur"); throw e; }
+}
+function openSheet(html, bind) {
+  $sheet.innerHTML = `<div class="panel" role="dialog" aria-modal="true">${html}</div>`;
+  $sheet.hidden = false;
+  const panel = $sheet.firstElementChild;
+  panel.querySelector("input,select,textarea")?.focus({ preventScroll: true });
+  bind?.(panel);
+  return panel;
+}
+function closeSheet() { $sheet.hidden = true; $sheet.innerHTML = ""; }
+$sheet.addEventListener("click", (e) => { if (e.target === $sheet || e.target.closest("[data-close]")) closeSheet(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$sheet.hidden) closeSheet(); });
+const formData = (f) => Object.fromEntries(new FormData(f).entries());
+
+const ICON = {
+  accueil: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+  heures: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  planning: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  messages: '<path d="M4 5h16v11H9l-5 4z"/>',
+  demandes: '<path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h5"/>',
+  equipe: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.4 0 4 1.5 4.6 4"/>',
+};
+const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
+const CUP = `<svg viewBox="0 0 120 150" aria-hidden="true"><path d="M70 2l-8 40" stroke="#2b1a14" stroke-width="7" stroke-linecap="round"/>
+  <path d="M18 40h84l-10 98a10 10 0 0 1-10 9H38a10 10 0 0 1-10-9z" fill="#ffd9e5"/><path d="M22 70h76l-6 68a10 10 0 0 1-10 9H38a10 10 0 0 1-10-9z" fill="#fff"/>
+  <rect x="12" y="32" width="96" height="14" rx="7" fill="#fff"/><g fill="#2b1a14"><circle cx="42" cy="126" r="7"/><circle cx="58" cy="132" r="7"/><circle cx="75" cy="125" r="7"/><circle cx="50" cy="112" r="6"/><circle cx="68" cy="111" r="6"/><circle cx="84" cy="135" r="6"/></g>
+  <circle cx="42" cy="124" r="2" fill="#fff" opacity=".5"/><circle cx="58" cy="130" r="2" fill="#fff" opacity=".5"/></svg>`;
+const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#e2336b"/><path d="M9 12h14l-1.6 11a2 2 0 0 1-2 1.7h-6.8a2 2 0 0 1-2-1.7z" fill="#fff"/><g fill="#2b1a14"><circle cx="13.5" cy="21" r="1.6"/><circle cx="17" cy="22" r="1.6"/><circle cx="19" cy="19" r="1.4"/></g><path d="M18 5l-1.5 7" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>`;
+
+/* ---------------- Démarrage ---------------- */
+async function boot() {
+  try { api = cfg.supabaseUrl ? await createSupabaseApi(cfg) : new DemoApi(); }
+  catch (e) { $app.innerHTML = `<div class="boot">Impossible de joindre le serveur. Vérifie ta connexion puis recharge la page.</div>`; return; }
+  me = await api.session();
+  if (!me) return renderLogin();
+  start();
+}
+
+async function start() {
+  sites = await api.sites();
+  if (isMgr()) people = await api.people(null);
+  api.onNotify(async () => { await refreshBadges(); toast("Nouveau message"); if (view === "messages") render(); });
+  renderShell();
+  window.addEventListener("hashchange", route);
+  route();
+}
+
+function tabsFor() {
+  return isMgr()
+    ? [["accueil", "Accueil"], ["planning", "Planning"], ["heures", "Heures"], ["messages", "Messages"], ["demandes", "Demandes"], ["equipe", "Équipe"]]
+    : [["accueil", "Accueil"], ["heures", "Heures"], ["planning", "Planning"], ["messages", "Messages"], ["demandes", "Demandes"]];
+}
+
+function renderShell() {
+  const switcher = me.role === "patron"
+    ? `<div class="seg" id="sites" role="group" aria-label="Boutique">${[[null, "Toutes"], ...sites.map((s) => [s.id, siteName(s.id)])]
+        .map(([id, n]) => `<button data-site="${id ?? ""}" aria-pressed="${(id ?? null) === siteFilter}">${esc(n)}</button>`).join("")}</div>` : "";
+  $app.innerHTML = `${api.demo ? `<div class="demo-banner">Mode démo : données d'exemple enregistrées seulement sur cet appareil.</div>` : ""}
+  <div class="shell">
+    <header class="top">
+      <div class="brand">${LOGO}<span>Bubble Ice</span></div>
+      <div class="who"><b>${esc(me.prenom)}</b>${esc(ROLE[me.role])}${me.role === "patron" ? "" : " · " + esc(siteName(me.site_id))}</div>
+      <button class="btn ghost small" id="logout">Déconnexion</button>
+      ${switcher ? `<div style="flex-basis:100%">${switcher}</div>` : ""}
+    </header>
+    <nav class="tabs" aria-label="Sections">${tabsFor().map(([k, l]) =>
+      `<a href="#${k}" data-tab="${k}">${icon(k)}<span>${l}</span><span class="dot" data-dot="${k}" hidden></span></a>`).join("")}</nav>
+    <main id="main"></main>
+  </div>`;
+  document.getElementById("logout").onclick = async () => { await api.logout(); location.hash = ""; location.reload(); };
+  document.getElementById("sites")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-site]"); if (!b) return;
+    siteFilter = b.dataset.site || null;
+    document.querySelectorAll("#sites button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    render();
+  });
+}
+
+function route() {
+  const h = location.hash.slice(1);
+  view = tabsFor().some(([k]) => k === h) ? h : "accueil";
+  document.querySelectorAll("nav.tabs a").forEach((a) => a.dataset.tab === view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  render();
+}
+
+async function refreshBadges() {
+  const inbox = await api.inbox();
+  unread = inbox.filter((m) => !m.read_at).length;
+  if (isMgr()) {
+    const [ab, rq] = await Promise.all([api.absences(), api.requests()]);
+    pending = ab.filter((a) => a.statut === "en_attente" && a.user_id !== me.id).length + rq.filter((r) => r.statut === "ouverte" && r.user_id !== me.id).length;
+  }
+  const set = (k, n) => { const d = document.querySelector(`[data-dot="${k}"]`); if (d) { d.hidden = !n; d.textContent = n; } };
+  set("messages", unread); set("demandes", pending);
+}
+
+async function render() {
+  const main = document.getElementById("main");
+  if (!main) return;
+  main.onclick = null; main.onchange = null; main.oninput = null;
+  try {
+    await VIEWS[view](main);
+  } catch (e) {
+    console.error(e);
+    main.innerHTML = `<div class="empty">Impossible de charger cette page : ${esc(e.message)}</div>`;
+  }
+  refreshBadges().catch(() => {});
+}
+function actions(main, map) {
+  main.onclick = async (e) => {
+    const b = e.target.closest("[data-act]");
+    if (b && map[b.dataset.act]) { e.preventDefault(); try { await map[b.dataset.act](b); } catch (err) { console.error(err); } }
+  };
+}
+
+/* ---------------- Connexion ---------------- */
+function renderLogin() {
+  $app.innerHTML = `<section class="login">
+    ${CUP.replace("<svg", '<svg class="cup"')}
+    <h1>Bubble Ice</h1>
+    <p class="sub">Espace équipe · Roubaix · Lille · Lens</p>
+    <form id="lf" autocomplete="on">
+      <label class="f">Mon code personnel<input name="code" class="code-in" placeholder="ex. LIL-4821" autocomplete="username" autocapitalize="characters" required></label>
+      <label class="f">Mon PIN (6 chiffres)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" required></label>
+      <button class="btn" type="submit">Se connecter</button>
+      <p class="mute">Code ou PIN oublié ? Demande un nouveau PIN à ton responsable.</p>
+      ${api.demo ? "" : `<button type="button" class="btn ghost small" id="boot">Première installation</button>`}
+    </form>
+    ${api.demo ? `<div class="demo"><b>Essayer la démo (PIN 123456)</b>
+      <button data-c="PAT-0001">Noufel · patron</button><button data-c="LIL-1000">Mohammed · resp. Lille</button>
+      <button data-c="LIL-1001">Nour · employée Lille</button><button data-c="RBX-1001">Inès · employée Roubaix</button>
+      <p style="margin-top:8px">Les employés autres que Noufel, Mohammed, Bilal et Ryad sont des noms d'exemple. <button data-reset>Remettre la démo à zéro</button></p></div>` : ""}
+  </section>`;
+  const f = document.getElementById("lf");
+  const go = async (code, pin) => {
+    try { me = await api.login(code, pin); start(); } catch (e) { toast(e.message); }
+  };
+  f.onsubmit = (e) => { e.preventDefault(); const d = formData(f); go(d.code, d.pin); };
+  document.querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => go(b.dataset.c, "123456")));
+  document.querySelector("[data-reset]")?.addEventListener("click", () => { api.reset(); toast("Démo remise à zéro"); });
+  document.getElementById("boot")?.addEventListener("click", bootstrapSheet);
+}
+
+function bootstrapSheet() {
+  openSheet(`<h2>Première installation</h2>
+    <p class="mute">Crée le compte du patron. Ça ne marche qu'une fois, avec le code d'installation choisi dans Supabase.</p>
+    <form id="bf" class="list">
+      <label class="f">Code d'installation<input name="secret" type="password" required></label>
+      <label class="f">Prénom du patron<input name="prenom" value="Noufel" required></label>
+      <label class="f">Boutique principale<select name="site_id"><option value="roubaix">Roubaix</option><option value="lille">Lille</option><option value="lens">Lens</option></select></label>
+      <button class="btn">Créer le compte patron</button></form>`, (p) => {
+    p.querySelector("#bf").onsubmit = async (e) => {
+      e.preventDefault();
+      const r = await run(() => api.bootstrap(formData(e.target)));
+      showCode(r, "Compte patron créé");
+    };
+  });
+}
+
+function showCode(r, title) {
+  openSheet(`<h2>${esc(title)}</h2>
+    <div class="codebox"><span>Code</span><b>${esc(r.code)}</b><span>PIN</span><b>${esc(r.pin)}</b></div>
+    <p class="mute">Note-les maintenant ou envoie-les à la personne : le PIN ne sera plus affiché. En cas d'oubli, il suffit d'en créer un nouveau.</p>
+    <div class="row"><button class="btn" id="cp">Copier</button><button class="btn ghost" data-close>Terminé</button></div>`, (p) => {
+    p.querySelector("#cp").onclick = async () => {
+      try { await navigator.clipboard.writeText(`Bubble Ice\nCode : ${r.code}\nPIN : ${r.pin}`); toast("Copié"); } catch { toast("Copie impossible, recopie à la main"); }
+    };
+  });
+}
+
+/* ---------------- Accueil ---------------- */
+async function viewAccueil(main) {
+  if (isMgr()) return accueilManager(main);
+  const d = today();
+  const [shifts, ts, inbox] = await Promise.all([api.myShifts(d, ymd(addDays(new Date(), 14))), api.myTimesheet(d), api.inbox()]);
+  shifts.sort((a, b) => a.work_date.localeCompare(b.work_date));
+  const now = shifts.find((s) => s.work_date === d);
+  const next = shifts.find((s) => s.work_date > d);
+  main.innerHTML = `
+    <section class="card hero">
+      <p>${esc(longDate(d))}</p>
+      <h1>Bonjour ${esc(me.prenom)}</h1>
+      ${now ? `<p class="big-time">${hm(now.debut)} → ${hm(now.fin)}</p><p>${esc(now.poste || "Service")} · ${esc(siteName(me.site_id))}</p>`
+            : `<p>Pas de service prévu aujourd'hui.</p>`}
+      ${next ? `<p class="mute">Prochain service : ${esc(shortDate(next.work_date))}, ${hm(next.debut)} → ${hm(next.fin)}</p>` : ""}
+    </section>
+    ${punchCard(ts)}
+    <section class="grid2">
+      <button class="btn mint" data-act="rq">Faire une demande</button>
+      <button class="btn mint" data-act="ab">Demander une absence</button>
+      <button class="btn mint" data-act="sick">Envoyer un arrêt maladie</button>
+    </section>
+    ${installHint()}
+    <section class="list"><div class="row between"><h2>Derniers messages</h2><a href="#messages">Tout voir</a></div>
+      ${inbox.slice(0, 3).map(msgItem).join("") || `<div class="empty">Aucun message pour l'instant.</div>`}</section>`;
+  actions(main, { ...punchActions(ts, d), rq: requestSheet, ab: absenceSheet, sick: sickSheet, hideinstall: hideInstall, ...dispoActions() });
+}
+
+function punchCard(ts) {
+  const open = ts?.pauses?.find((p) => !p.fin);
+  let body;
+  if (ts?.valide) body = `<p>Feuille validée par ton responsable · ${dur(workedMinutes(ts))}</p>`;
+  else if (!ts?.arrivee) body = `<button class="btn" data-act="in">Je commence mon service</button>`;
+  else if (ts.depart) body = `<p>Journée terminée : <b>${dur(workedMinutes(ts))}</b> travaillées.</p>`;
+  else if (open) body = `<p>En pause depuis ${hm(open.debut)}</p><button class="btn" data-act="pauseEnd">Fin de pause</button>`;
+  else body = `<p>Arrivé·e à ${hm(ts.arrivee)}</p><div class="row"><button class="btn ghost" data-act="pause">Début de pause</button><button class="btn" data-act="out">Je termine</button></div>`;
+  return `<section class="card"><div class="row between"><h3>Pointage du jour</h3><a href="#heures">Ma feuille</a></div>${body}</section>`;
+}
+function punchActions(ts, d) {
+  const base = () => ts || { user_id: me.id, site_id: me.site_id, work_date: d, arrivee: null, depart: null, pauses: [], aliments: [], note: "" };
+  const save = async (patch, msg) => { await run(() => api.saveTimesheet({ ...base(), ...patch }), msg); render(); };
+  return {
+    in: () => save({ arrivee: nowHM() }, "Arrivée enregistrée"),
+    pause: () => save({ pauses: [...(ts.pauses || []), { debut: nowHM(), fin: "" }] }, "Bonne pause"),
+    pauseEnd: () => save({ pauses: ts.pauses.map((p) => (p.fin ? p : { ...p, fin: nowHM() })) }, "Pause terminée"),
+    out: () => save({ depart: nowHM() }, "Départ enregistré"),
+  };
+}
+function installHint() {
+  let hidden = false; try { hidden = localStorage.getItem("bubble-hide-install") === "1"; } catch {}
+  if (hidden || matchMedia("(display-mode: standalone)").matches || navigator.standalone) return "";
+  return `<section class="card mint"><h3>Installer l'appli sur ton téléphone</h3>
+    <p><b>iPhone</b> : ouvre ce site dans Safari, touche Partager puis « Sur l'écran d'accueil ».<br><b>Android</b> : dans Chrome, menu ⋮ puis « Installer l'application ».</p>
+    <button class="btn ghost small" data-act="hideinstall">C'est fait</button></section>`;
+}
+function hideInstall() { try { localStorage.setItem("bubble-hide-install", "1"); } catch {} render(); }
+
+async function accueilManager(main) {
+  const site = curSite(), d = today();
+  const [sh, ts, ab, rq] = await Promise.all([api.shifts(site, d, d), api.timesheets(site, d), api.absences(), api.requests()]);
+  const inScope = (x) => !site || x.site_id === site;
+  const abP = ab.filter((a) => a.statut === "en_attente" && inScope(a) && a.user_id !== me.id);
+  const rqP = rq.filter((r) => r.statut !== "traitee" && inScope(r) && r.user_id !== me.id);
+  const offToday = ab.filter((a) => ["acceptee", "signalee"].includes(a.statut) && inScope(a) && d >= a.date_debut && d <= a.date_fin);
+  const tsBy = Object.fromEntries(ts.map((t) => [t.user_id, t]));
+  sh.sort((a, b) => a.debut.localeCompare(b.debut));
+  main.innerHTML = `
+    <section class="card hero">
+      <p>${esc(longDate(d))} · ${site ? esc(sites.find((s) => s.id === site)?.nom) : "Les 3 boutiques"}</p>
+      <h1>Bonjour ${esc(me.prenom)}</h1>
+      <div class="row"><button class="btn" data-act="general">Message à toute l'équipe</button><button class="btn" data-act="replace">Trouver un remplaçant</button></div>
+    </section>
+    <section class="stats">
+      <div class="stat"><b>${sh.length}</b><span>en service aujourd'hui</span></div>
+      <a class="stat" href="#demandes"><b>${abP.length}</b><span>absences à valider</span></a>
+      <a class="stat" href="#demandes"><b>${rqP.length}</b><span>demandes ouvertes</span></a>
+      <div class="stat"><b>${offToday.length}</b><span>absent·e·s aujourd'hui</span></div>
+    </section>
+    <section class="list"><h2>Aujourd'hui</h2>
+      ${sh.map((s) => { const t = tsBy[s.user_id];
+        const st = t?.depart ? tag(["Parti·e " + hm(t.depart), "ok"]) : t?.arrivee ? tag(["Arrivé·e " + hm(t.arrivee), "info"]) : tag(["Pas encore pointé", "wait"]);
+        return `<div class="shift"><span><b>${hm(s.debut)}–${hm(s.fin)}</b> ${esc(pname(s.user_id))}${site ? "" : ` · <span class="mute">${esc(siteName(s.site_id))}</span>`}</span>${st}</div>`; }).join("")
+        || `<div class="empty">Personne au planning aujourd'hui.</div>`}
+      ${offToday.map((a) => `<div class="shift"><span>${esc(pname(a.user_id))}</span>${tag([ABT[a.type], "no"])}</div>`).join("")}
+    </section>
+    ${me.role === "responsable" ? punchCard(await api.myTimesheet(d)) : ""}
+    ${installHint()}`;
+  const mine = me.role === "responsable" ? punchActions(await api.myTimesheet(d), d) : {};
+  actions(main, { general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, ...mine });
+}
+
+/* ---------------- Heures ---------------- */
+function tsForm(ts, who) {
+  const t = ts || { arrivee: "", depart: "", pauses: [], aliments: [], note: "" };
+  const lock = t.valide && !isMgr();
+  const dis = lock ? "disabled" : "";
+  return `<form id="tsf" class="list">
+    ${t.valide ? `<p>${tag(["Validée", "ok"])} ${lock ? '<span class="mute">Pour corriger, demande à ton responsable.</span>' : ""}</p>` : ""}
+    <div class="grid2">
+      <label class="f">Arrivée<span class="timefield"><input type="time" name="arrivee" value="${hm(t.arrivee)}" ${dis}><button type="button" class="btn ghost small" data-now="arrivee" ${dis}>Maintenant</button></span></label>
+      <label class="f">Départ<span class="timefield"><input type="time" name="depart" value="${hm(t.depart)}" ${dis}><button type="button" class="btn ghost small" data-now="depart" ${dis}>Maintenant</button></span></label>
+    </div>
+    <div class="f"><b>Pauses</b><div id="pauses" class="list">${(t.pauses || []).map((p, i) => pauseRow(p, i, dis)).join("")}</div>
+      ${lock ? "" : `<button type="button" class="chip add" data-addpause>+ Ajouter une pause</button>`}</div>
+    <div class="f"><b>Aliments consommés</b>
+      <div class="chips" id="foods">${(t.aliments || []).map((a) => foodChip(a, lock)).join("")}</div>
+      ${lock ? "" : `<div class="timefield"><input id="foodIn" list="foodList" placeholder="ex. Bubble tea taro"><button type="button" class="btn ghost small" data-addfood>Ajouter</button></div>
+      <datalist id="foodList">${FOODS.map((f) => `<option value="${f}">`).join("")}</datalist>
+      <div class="chips">${FOODS.map((f) => `<button type="button" class="chip add" data-quick="${f}">+ ${f}</button>`).join("")}</div>`}
+    </div>
+    <label class="f">Remarque<textarea name="note" ${dis} placeholder="Facultatif">${esc(t.note)}</textarea></label>
+    <div class="row between"><p>Total : <b id="total">${dur(workedMinutes(t))}</b> <span class="mute">(pauses ${dur(pauseMinutes(t.pauses))})</span></p>
+      ${lock ? "" : `<button class="btn">Enregistrer${who ? " pour " + esc(who) : ""}</button>`}</div>
+  </form>`;
+}
+const pauseRow = (p, i, dis = "") => `<div class="timefield" data-pause><input type="time" aria-label="Début de pause" value="${hm(p.debut)}" ${dis}><input type="time" aria-label="Fin de pause" value="${hm(p.fin)}" ${dis}>${dis ? "" : `<button type="button" class="btn ghost small" data-delpause aria-label="Supprimer la pause">✕</button>`}</div>`;
+const foodChip = (a, lock) => `<span class="chip" data-food="${esc(a)}">${esc(a)}${lock ? "" : `<button type="button" aria-label="Retirer">×</button>`}</span>`;
+
+function readTsForm(f) {
+  const d = formData(f);
+  return {
+    arrivee: d.arrivee || null, depart: d.depart || null, note: d.note || "",
+    pauses: [...f.querySelectorAll("[data-pause]")].map((r) => { const [a, b] = r.querySelectorAll("input"); return { debut: a.value, fin: b.value }; }).filter((p) => p.debut),
+    aliments: [...f.querySelectorAll("[data-food]")].map((c) => c.dataset.food),
+  };
+}
+function bindTsForm(root, base, after) {
+  const f = root.querySelector("#tsf");
+  if (!f) return;
+  const total = () => { const v = readTsForm(f); f.querySelector("#total").textContent = dur(workedMinutes(v)); };
+  const addFood = (v) => { v = v.trim(); if (!v) return; f.querySelector("#foods").insertAdjacentHTML("beforeend", foodChip(v)); };
+  f.addEventListener("input", total);
+  f.addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.dataset.now) { f.elements[t.dataset.now].value = nowHM(); total(); }
+    else if (t.hasAttribute("data-addpause")) { f.querySelector("#pauses").insertAdjacentHTML("beforeend", pauseRow({ debut: nowHM(), fin: "" })); total(); }
+    else if (t.hasAttribute("data-delpause")) { t.closest("[data-pause]").remove(); total(); }
+    else if (t.hasAttribute("data-addfood")) { const i = f.querySelector("#foodIn"); addFood(i.value); i.value = ""; }
+    else if (t.dataset.quick) addFood(t.dataset.quick);
+    else if (t.closest("[data-food]") && t.tagName === "BUTTON") t.closest("[data-food]").remove();
+  });
+  f.querySelector("#foodIn")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addFood(e.target.value); e.target.value = ""; } });
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    await run(() => api.saveTimesheet({ ...base, ...readTsForm(f) }), "Feuille enregistrée");
+    after?.();
+  };
+}
+
+async function viewHeures(main) {
+  const mode = isMgr() ? state.tsMode : "moi";
+  const seg = isMgr() ? `<div class="seg">${[["jour", "Équipe, par jour"], ["mois", "Récap du mois"], ["moi", "Ma feuille"]]
+    .map(([k, l]) => `<button data-act="mode" data-k="${k}" aria-pressed="${mode === k}">${l}</button>`).join("")}</div>` : "";
+  const nav = { mode: (b) => { state.tsMode = b.dataset.k; render(); } };
+  if (mode === "jour") return heuresEquipe(main, seg, nav);
+  if (mode === "mois") return heuresMois(main, seg, nav);
+
+  const d = state.tsDate;
+  const from = ymd(addDays(new Date(), -27));
+  const [ts, hist] = await Promise.all([api.myTimesheet(d), api.myTimesheets(from, today())]);
+  hist.sort((a, b) => b.work_date.localeCompare(a.work_date));
+  const weekStart = ymd(mondayOf(new Date()));
+  const week = hist.filter((t) => t.work_date >= weekStart).reduce((s, t) => s + workedMinutes(t), 0);
+  main.innerHTML = `${seg}<h1>Ma feuille d'heures</h1>
+    <section class="card"><label class="f">Jour<input type="date" id="tsd" value="${d}" max="${today()}"></label>${tsForm(ts)}</section>
+    <section class="list"><div class="row between"><h2>4 dernières semaines</h2><span class="mute">Cette semaine : <b>${dur(week)}</b></span></div>
+      ${hist.length ? `<table class="data stack"><thead><tr><th>Jour</th><th>Arrivée</th><th>Départ</th><th class="num">Pauses</th><th class="num">Total</th><th>Statut</th></tr></thead><tbody>
+      ${hist.map((t) => `<tr><td><a href="#heures" data-act="pick" data-d="${t.work_date}">${esc(shortDate(t.work_date))}</a></td><td>${hm(t.arrivee)}</td><td>${hm(t.depart)}</td>
+        <td class="num">${dur(pauseMinutes(t.pauses))}</td><td class="num"><b>${dur(workedMinutes(t))}</b></td><td>${t.valide ? tag(["Validée", "ok"]) : tag(["À valider", "wait"])}</td></tr>`).join("")}
+      </tbody></table>` : `<div class="empty">Aucune feuille remplie ces 4 dernières semaines.</div>`}</section>`;
+  main.querySelector("#tsd").onchange = (e) => { state.tsDate = e.target.value || today(); render(); };
+  bindTsForm(main, { user_id: me.id, site_id: me.site_id, work_date: d }, render);
+  actions(main, { ...nav, pick: (b) => { state.tsDate = b.dataset.d; render(); scrollTo(0, 0); } });
+}
+
+async function heuresEquipe(main, seg, nav) {
+  const site = curSite(), d = state.tsDate;
+  const [ts, sh] = await Promise.all([api.timesheets(site, d), api.shifts(site, d, d)]);
+  const ids = [...new Set([...ts.map((t) => t.user_id), ...sh.map((s) => s.user_id)])];
+  const rows = ids.map((id) => ({ id, t: ts.find((x) => x.user_id === id), s: sh.find((x) => x.user_id === id) }))
+    .sort((a, b) => (a.s?.debut || "99").localeCompare(b.s?.debut || "99"));
+  const total = ts.reduce((s, t) => s + workedMinutes(t), 0);
+  main.innerHTML = `${seg}<div class="row between"><h1>Heures du ${esc(shortDate(d))}</h1>
+      <div class="row"><button class="btn ghost small" data-act="prev" aria-label="Jour précédent">←</button><input type="date" id="tsd" value="${d}" style="width:auto"><button class="btn ghost small" data-act="next" aria-label="Jour suivant">→</button></div></div>
+    <p class="mute">${rows.length} personne(s) · ${dur(total)} travaillées au total · ${ts.filter((t) => t.valide).length} feuille(s) validée(s)</p>
+    ${rows.length ? `<table class="data stack"><thead><tr><th>Personne</th><th>Prévu</th><th>Arrivée</th><th>Départ</th><th class="num">Pauses</th><th class="num">Total</th><th>Aliments</th><th></th></tr></thead><tbody>
+    ${rows.map(({ id, t, s }) => `<tr><td><b>${esc(pname(id))}</b>${site ? "" : `<br><span class="mute">${esc(siteName((t || s).site_id))}</span>`}</td>
+      <td>${s ? `${hm(s.debut)}–${hm(s.fin)}` : "—"}</td><td>${t ? hm(t.arrivee) : tag(["Non remplie", "wait"])}</td><td>${t ? hm(t.depart) : ""}</td>
+      <td class="num">${t ? dur(pauseMinutes(t.pauses)) : ""}</td><td class="num"><b>${t ? dur(workedMinutes(t)) : ""}</b></td>
+      <td>${t ? esc((t.aliments || []).join(", ")) : ""}${t?.note ? `<br><span class="mute">${esc(t.note)}</span>` : ""}</td>
+      <td><div class="row">${t ? (t.valide ? `<button class="btn ghost small" data-act="unval" data-id="${t.id}">Annuler validation</button>` : `<button class="btn mint small" data-act="val" data-id="${t.id}">Valider</button>`) : ""}
+        <button class="btn ghost small" data-act="edit" data-u="${id}">${t ? "Corriger" : "Remplir"}</button></div></td></tr>`).join("")}
+    </tbody></table>` : `<div class="empty">Personne au planning et aucune feuille ce jour-là.</div>`}
+    ${ts.some((t) => !t.valide) ? `<button class="btn" data-act="valall">Valider toutes les feuilles du jour</button>` : ""}`;
+  main.querySelector("#tsd").onchange = (e) => { state.tsDate = e.target.value || today(); render(); };
+  const shift = (n) => { state.tsDate = ymd(addDays(parseYmd(d), n)); render(); };
+  actions(main, {
+    ...nav, prev: () => shift(-1), next: () => shift(1),
+    val: async (b) => { await run(() => api.validateTimesheet(b.dataset.id, true), "Validée"); render(); },
+    unval: async (b) => { await run(() => api.validateTimesheet(b.dataset.id, false)); render(); },
+    valall: async () => { for (const t of ts.filter((x) => !x.valide)) await api.validateTimesheet(t.id, true); toast("Toutes validées"); render(); },
+    edit: (b) => {
+      const id = b.dataset.u, t = ts.find((x) => x.user_id === id), p = person(id);
+      openSheet(`<div class="row between"><h2>${esc(pname(id))} · ${esc(shortDate(d))}</h2><button class="btn ghost small" data-close>Fermer</button></div>${tsForm(t, p?.prenom)}`,
+        (panel) => bindTsForm(panel, { user_id: id, site_id: p?.site_id || t?.site_id, work_date: d }, () => { closeSheet(); render(); }));
+    },
+  });
+}
+
+async function heuresMois(main, seg, nav) {
+  const site = curSite(), [y, m] = state.month.split("-").map(Number);
+  const from = `${state.month}-01`, to = ymd(new Date(y, m, 0));
+  const ts = await api.timesheets(site, from, to);
+  const by = {};
+  ts.forEach((t) => { const r = (by[t.user_id] ||= { jours: 0, min: 0, val: 0 }); r.jours++; r.min += workedMinutes(t); if (t.valide) r.val++; });
+  const rows = Object.entries(by).sort((a, b) => pname(a[0]).localeCompare(pname(b[0])));
+  const csv = ["Personne;Boutique;Jours;Heures;Feuilles validées", ...rows.map(([id, r]) =>
+    `${pname(id)};${siteName(person(id)?.site_id)};${r.jours};${(r.min / 60).toFixed(2).replace(".", ",")};${r.val}`)].join("\n");
+  main.innerHTML = `${seg}<div class="row between"><h1>Récap du mois</h1><input type="month" id="mo" value="${state.month}" style="width:auto"></div>
+    ${rows.length ? `<table class="data stack"><thead><tr><th>Personne</th><th>Boutique</th><th class="num">Jours</th><th class="num">Heures</th><th class="num">Validées</th></tr></thead><tbody>
+      ${rows.map(([id, r]) => `<tr><td><b>${esc(pname(id))}</b></td><td>${esc(siteName(person(id)?.site_id))}</td><td class="num">${r.jours}</td><td class="num"><b>${dur(r.min)}</b></td><td class="num">${r.val}/${r.jours}</td></tr>`).join("")}
+    </tbody></table>
+    <div class="row"><button class="btn" data-act="dl">Télécharger (tableur)</button><button class="btn ghost" data-act="copy">Copier le tableau</button></div>`
+    : `<div class="empty">Aucune feuille d'heures ce mois-ci.</div>`}`;
+  main.querySelector("#mo").onchange = (e) => { state.month = e.target.value || today().slice(0, 7); render(); };
+  actions(main, {
+    ...nav,
+    dl: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" })); a.download = `heures-${state.month}.csv`; a.click(); },
+    copy: async () => { try { await navigator.clipboard.writeText(csv.replaceAll(";", "\t")); toast("Copié, colle-le dans Excel"); } catch { toast("Copie impossible"); } },
+  });
+}
+
+/* ---------------- Planning ---------------- */
+async function viewPlanning(main) {
+  const from = ymd(state.week), to = ymd(addDays(state.week, 6));
+  const days = [...Array(7)].map((_, i) => ymd(addDays(state.week, i)));
+  const head = `<div class="row between"><h1>Semaine du ${esc(numDate(from).slice(0, 5))}</h1>
+    <div class="row"><button class="btn ghost small" data-act="wk" data-n="-7" aria-label="Semaine précédente">←</button>
+    <button class="btn ghost small" data-act="wk" data-n="0">Cette semaine</button><button class="btn ghost small" data-act="wk" data-n="7" aria-label="Semaine suivante">→</button></div></div>`;
+  const wk = (b) => { const n = +b.dataset.n; state.week = n ? addDays(state.week, n) : mondayOf(new Date()); render(); };
+  const ab = await api.absences();
+  const absOn = (uid, d) => ab.find((a) => a.user_id === uid && ["acceptee", "signalee"].includes(a.statut) && d >= a.date_debut && d <= a.date_fin);
+
+  if (!isMgr()) {
+    const sh = await api.myShifts(from, to);
+    const tot = sh.reduce((s, x) => s + shiftMinutes(x), 0);
+    main.innerHTML = `${head}<p class="mute">Ton planning personnel · ${dur(tot)} prévues cette semaine. Toi seul·e le vois.</p>
+      <section class="week">${days.map((d) => { const s = sh.find((x) => x.work_date === d), a = absOn(me.id, d);
+        return `<div class="day${d === today() ? " today" : ""}"><div class="d">${esc(shortDate(d).split(" ")[0])}<small>${esc(shortDate(d).split(" ").slice(1).join(" "))}</small></div>
+        <div>${a ? `<div class="shift">${tag([ABT[a.type], "no"])}</div>` : s ? `<div class="shift"><b>${hm(s.debut)} → ${hm(s.fin)}</b><span class="mute">${esc(s.poste || "")} · ${dur(shiftMinutes(s))}</span></div>` : `<span class="mute">Repos</span>`}</div></div>`; }).join("")}
+      </section>`;
+    return actions(main, { wk });
+  }
+
+  const site = curSite();
+  const sh = await api.shifts(site, from, to);
+  const list = site ? [site] : sites.map((s) => s.id);
+  main.innerHTML = `${head}<p class="mute">Touchez une case pour ajouter ou modifier un créneau. Chaque employé ne voit que le sien.</p>
+    ${list.map((sid) => { const ppl = people.filter((p) => p.site_id === sid && p.actif);
+      return `<section class="list"><div class="row between"><h2>${esc(siteName(sid))}</h2><button class="btn ghost small" data-act="copyweek" data-s="${sid}">Recopier la semaine précédente</button></div>
+      <div class="scroll"><table class="grid"><thead><tr><th>Personne</th>${days.map((d) => `<th class="${d === today() ? "today" : ""}">${esc(shortDate(d))}</th>`).join("")}<th>Total</th></tr></thead><tbody>
+      ${ppl.map((p) => `<tr><td>${esc(p.prenom)}</td>${days.map((d) => { const s = sh.find((x) => x.user_id === p.id && x.work_date === d), a = absOn(p.id, d);
+          return `<td><button class="cell ${a ? "off" : s ? "on" : ""}" data-act="cell" data-u="${p.id}" data-d="${d}">${a ? esc(ABT[a.type]) : s ? `${hm(s.debut)}–${hm(s.fin)}` : "+"}</button></td>`; }).join("")}
+        <td class="num">${(sh.filter((x) => x.user_id === p.id).reduce((t, x) => t + shiftMinutes(x), 0) / 60).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} h</td></tr>`).join("")}
+      <tr><td class="mute">En poste</td>${days.map((d) => `<td class="mute">${sh.filter((x) => x.site_id === sid && x.work_date === d).length}</td>`).join("")}<td></td></tr>
+      </tbody></table></div></section>`; }).join("")}`;
+  actions(main, {
+    wk,
+    cell: (b) => shiftSheet(b.dataset.u, b.dataset.d, sh.find((x) => x.user_id === b.dataset.u && x.work_date === b.dataset.d)),
+    copyweek: async (b) => {
+      const prev = await api.shifts(b.dataset.s, ymd(addDays(state.week, -7)), ymd(addDays(state.week, -1)));
+      let n = 0;
+      for (const s of prev) {
+        const d = ymd(addDays(parseYmd(s.work_date), 7));
+        if (sh.some((x) => x.user_id === s.user_id && x.work_date === d)) continue;
+        await api.saveShift({ user_id: s.user_id, site_id: s.site_id, work_date: d, debut: hm(s.debut), fin: hm(s.fin), poste: s.poste }); n++;
+      }
+      toast(`${n} créneau(x) recopié(s)`); render();
+    },
+  });
+}
+
+function shiftSheet(uid, d, s) {
+  const p = person(uid);
+  openSheet(`<div class="row between"><h2>${esc(p.prenom)} · ${esc(shortDate(d))}</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <form id="sf" class="list">
+      <div class="chips">${SLOTS.map(([a, b]) => `<button type="button" class="chip add" data-slot="${a}|${b}">${a}–${b}</button>`).join("")}</div>
+      <div class="grid2"><label class="f">Début<input type="time" name="debut" value="${hm(s?.debut) || "11:00"}" required></label>
+      <label class="f">Fin<input type="time" name="fin" value="${hm(s?.fin) || "17:00"}" required></label></div>
+      <label class="f">Poste<input name="poste" value="${esc(s?.poste || "")}" placeholder="ex. Comptoir, Préparation"></label>
+      <div class="row"><button class="btn">Enregistrer</button>${s ? `<button type="button" class="btn danger" id="del">Retirer ce créneau</button>` : ""}</div>
+    </form>`, (panel) => {
+    const f = panel.querySelector("#sf");
+    panel.querySelectorAll("[data-slot]").forEach((b) => (b.onclick = () => { const [a, c] = b.dataset.slot.split("|"); f.debut.value = a; f.fin.value = c; }));
+    f.onsubmit = async (e) => { e.preventDefault(); await run(() => api.saveShift({ user_id: uid, site_id: p.site_id, work_date: d, ...formData(f) }), "Planning mis à jour"); closeSheet(); render(); };
+    panel.querySelector("#del")?.addEventListener("click", async () => { await run(() => api.deleteShift(s.id), "Créneau retiré"); closeSheet(); render(); });
+  });
+}
+
+/* ---------------- Messages ---------------- */
+function msgItem(m) {
+  const kind = { general: "À toute l'équipe", individuel: "Pour toi", dispo: "Remplacement", systeme: "Info" }[m.kind];
+  const dispo = m.kind === "dispo"
+    ? (m.reponse ? `<p>Ta réponse : ${tag(m.reponse === "oui" ? ["Disponible", "ok"] : ["Pas disponible", "no"])}</p>`
+      : `<div class="row"><button class="btn small" data-act="dispo" data-id="${m.id}" data-r="oui">Oui, je suis dispo</button><button class="btn ghost small" data-act="dispo" data-id="${m.id}" data-r="non">Non</button></div>`) : "";
+  return `<article class="item${m.read_at ? "" : " unread"}"><div class="row between"><h3>${esc(m.titre)}</h3>${tag([kind, m.kind === "dispo" ? "wait" : "info"])}</div>
+    ${m.corps ? `<p class="pre">${esc(m.corps)}</p>` : ""}${dispo}
+    <p class="meta">${m.sender_nom ? "De " + esc(m.sender_nom) + " · " : ""}${esc(ago(m.created_at))}</p></article>`;
+}
+const dispoActions = () => ({ dispo: async (b) => { await run(() => api.answerDispo(b.dataset.id, b.dataset.r), "Réponse envoyée"); render(); } });
+
+async function viewMessages(main) {
+  const tab = isMgr() ? state.msgTab : "recus";
+  const seg = isMgr() ? `<div class="seg">${[["envoyer", "Envoyer"], ["envoyes", "Envoyés"], ["recus", "Reçus"]]
+    .map(([k, l]) => `<button data-act="tab" data-k="${k}" aria-pressed="${tab === k}">${l}</button>`).join("")}</div>` : "";
+  const nav = { tab: (b) => { state.msgTab = b.dataset.k; render(); } };
+
+  if (tab === "recus") {
+    const inbox = await api.inbox();
+    main.innerHTML = `${seg}<h1>Mes messages</h1><section class="list">${inbox.map(msgItem).join("") || `<div class="empty">Aucun message pour l'instant.</div>`}</section>`;
+    actions(main, { ...nav, ...dispoActions() });
+    const unreadIds = inbox.filter((m) => !m.read_at && m.kind !== "dispo").map((m) => m.id);
+    if (unreadIds.length) setTimeout(async () => { for (const id of unreadIds) await api.markRead(id); refreshBadges(); }, 1500);
+    return;
+  }
+  if (tab === "envoyer") {
+    main.innerHTML = `${seg}<h1>Envoyer un message</h1>
+      <p class="mute">Le message arrive dans l'appli de chaque destinataire${me.role === "patron" ? ", dans la boutique choisie en haut" : ""}.</p>
+      <section class="grid2">
+        <button class="card" data-act="c" data-k="un" style="text-align:left;cursor:pointer"><h3>À une personne</h3><p class="mute">Message individuel.</p></button>
+        <button class="card" data-act="c" data-k="site" style="text-align:left;cursor:pointer"><h3>À toute l'équipe</h3><p class="mute">${curSite() ? "Tous les employés de " + esc(siteName(curSite())) : "Tous les employés des 3 boutiques"}.</p></button>
+        <button class="card hero" data-act="c" data-k="libres" style="text-align:left;cursor:pointer"><h3>Trouver un remplaçant</h3><p class="mute">À tous ceux qui ne travaillent pas à une date donnée. Ils répondent oui ou non.</p></button>
+      </section>`;
+    return actions(main, { ...nav, c: (b) => composeSheet(b.dataset.k) });
+  }
+  const sent = await api.sent();
+  main.innerHTML = `${seg}<h1>Messages envoyés</h1><section class="list">${sent.map((m) => {
+    const r = m.recipients || [], lus = r.filter((x) => x.read_at).length, oui = r.filter((x) => x.reponse === "oui");
+    return `<article class="item"><div class="row between"><h3>${esc(m.titre)}</h3>${tag([{ general: "Équipe", individuel: "Individuel", dispo: "Remplacement" }[m.kind] || m.kind, "info"])}</div>
+      ${m.corps ? `<p class="pre">${esc(m.corps)}</p>` : ""}
+      <p class="meta">${me.role === "patron" && m.sender_nom ? "Par " + esc(m.sender_nom) + " · " : ""}${esc(ago(m.created_at))} · ${r.length} destinataire(s) · ${lus} lu(s)${m.kind === "individuel" && r[0] ? " · pour " + esc(pname(r[0].user_id)) : ""}</p>
+      ${m.kind === "dispo" ? `<p><b>Disponibles${m.ref_date ? " le " + esc(shortDate(m.ref_date)) : ""} :</b> ${oui.map((x) => esc(pname(x.user_id))).join(", ") || "<span class='mute'>pas encore de réponse positive</span>"}</p>` : ""}
+    </article>`; }).join("") || `<div class="empty">Aucun message envoyé.</div>`}</section>`;
+  actions(main, nav);
+}
+
+function composeSheet(kind) {
+  const site = curSite();
+  const scope = me.role === "patron"
+    ? `<label class="f">Boutique<select name="site"><option value="">Les 3 boutiques</option>${sites.map((s) => `<option value="${s.id}" ${s.id === site ? "selected" : ""}>${esc(siteName(s.id))}</option>`).join("")}</select></label>` : "";
+  const ppl = people.filter((p) => p.actif && p.id !== me.id && p.role !== "patron" && (!site || p.site_id === site));
+  const tmr = ymd(addDays(new Date(), 1));
+  const title = { un: "Message à une personne", site: "Message à toute l'équipe", libres: "Trouver un remplaçant" }[kind];
+  openSheet(`<div class="row between"><h2>${title}</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <form id="cf" class="list">
+      ${kind === "un" ? `<label class="f">Destinataire<select name="user" required>${ppl.map((p) => `<option value="${p.id}">${esc(p.prenom)}${p.nom ? " " + esc(p.nom) : ""}${site ? "" : " · " + esc(siteName(p.site_id))}</option>`).join("")}</select></label>` : scope}
+      ${kind === "libres" ? `<div class="grid2"><label class="f">Date à remplacer<input type="date" name="date" value="${tmr}" min="${today()}" required></label>
+        <label class="f">Horaire<input name="horaire" placeholder="ex. 14h – 20h"></label></div><div id="free" class="mute">Recherche…</div>` : ""}
+      <label class="f">Titre<input name="titre" required maxlength="120"></label>
+      <label class="f">Message<textarea name="corps"></textarea></label>
+      <button class="btn" id="send">Envoyer</button>
+    </form>`, (panel) => {
+    const f = panel.querySelector("#cf");
+    if (kind === "libres") {
+      const upd = async () => {
+        const d = f.date.value; if (!d) return;
+        const free = await api.free(d, f.site ? f.site.value || null : null);
+        panel.querySelector("#free").innerHTML = free.length
+          ? `<b>${free.length} personne(s) ne travaillent pas ce jour-là :</b> ${free.map((p) => esc(p.prenom) + (me.role === "patron" && !(f.site && f.site.value) ? " (" + esc(siteName(p.site_id)) + ")" : "")).join(", ")}`
+          : "Tout le monde est déjà au planning ou absent ce jour-là.";
+        panel.querySelector("#send").disabled = !free.length;
+        panel.querySelector("#send").textContent = `Envoyer à ${free.length} personne(s)`;
+        f.titre.value = `Dispo le ${shortDate(d)} ?`;
+        f.corps.value = `Bonjour, nous cherchons quelqu'un pour un remplacement le ${longDate(d)}${f.horaire.value ? ", " + f.horaire.value : ""}. Réponds Oui ou Non directement dans l'appli. Merci !`;
+      };
+      f.date.onchange = upd; f.horaire.oninput = upd; if (f.site) f.site.onchange = upd; upd();
+    }
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const d = formData(f);
+      const cible = kind === "site" && me.role === "patron" && !d.site ? "tous" : kind;
+      const n = await run(() => api.sendMessage({ cible, titre: d.titre, corps: d.corps, user: d.user, site: d.site || (me.role === "patron" ? null : me.site_id), date: d.date }));
+      toast(`Envoyé à ${n} personne(s)`); closeSheet(); state.msgTab = "envoyes"; if (view === "messages") render();
+    };
+  });
+}
+
+/* ---------------- Demandes & absences ---------------- */
+function requestSheet() {
+  openSheet(`<div class="row between"><h2>Nouvelle demande</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <form id="rf" class="list">
+      <label class="f">Type<select name="categorie">${Object.entries(CAT).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
+      <label class="f">Pour<select name="destinataire"><option value="responsable">Mon responsable (et le patron)</option><option value="patron">Le patron uniquement</option></select></label>
+      <label class="f">Sujet<input name="sujet" required maxlength="120" placeholder="ex. T-shirt taille M"></label>
+      <label class="f">Détails<textarea name="details" placeholder="Explique ta demande ou le problème rencontré"></textarea></label>
+      <button class="btn">Envoyer la demande</button></form>`, (p) => {
+    p.querySelector("#rf").onsubmit = async (e) => { e.preventDefault(); await run(() => api.createRequest(formData(e.target)), "Demande envoyée"); closeSheet(); render(); };
+  });
+}
+function absenceSheet() {
+  openSheet(`<div class="row between"><h2>Demande d'absence</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <form id="af" class="list">
+      <label class="f">Type<select name="type"><option value="conge">Congé</option><option value="absence">Absence ponctuelle</option></select></label>
+      <div class="grid2"><label class="f">Du<input type="date" name="date_debut" min="${today()}" required></label><label class="f">Au<input type="date" name="date_fin" min="${today()}" required></label></div>
+      <label class="f">Motif<textarea name="motif" placeholder="Facultatif"></textarea></label>
+      <button class="btn">Envoyer à mon responsable</button></form>`, (p) => {
+    const f = p.querySelector("#af");
+    f.date_debut.onchange = () => { if (!f.date_fin.value || f.date_fin.value < f.date_debut.value) f.date_fin.value = f.date_debut.value; f.date_fin.min = f.date_debut.value; };
+    f.onsubmit = async (e) => { e.preventDefault(); await run(() => api.createAbsence(formData(f)), "Demande envoyée"); closeSheet(); render(); };
+  });
+}
+function sickSheet() {
+  const site = sites.find((s) => s.id === me.site_id) || {};
+  const to = site.email_arrets || "";
+  openSheet(`<div class="row between"><h2>Envoyer un arrêt maladie</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <form id="mf" class="list">
+      <div class="grid2"><label class="f">Du<input type="date" name="date_debut" value="${today()}" required></label><label class="f">Au<input type="date" name="date_fin" value="${today()}" required></label></div>
+      <p class="mute">Ton appli mail va s'ouvrir avec l'adresse, l'objet et le message déjà remplis. Il te reste à joindre la photo ou le PDF de ton arrêt, puis à envoyer.</p>
+      ${to ? `<p>Adresse : <b>${esc(to)}</b></p>` : `<p>${tag(["Adresse pas encore réglée", "wait"])} <span class="mute">Préviens ton responsable : le patron doit la renseigner dans Équipe.</span></p>`}
+      <button class="btn" ${to ? "" : "disabled"}>Ouvrir mon mail</button></form>`, (p) => {
+    const f = p.querySelector("#mf");
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const d = formData(f);
+      if (d.date_fin < d.date_debut) return toast("La date de fin est avant la date de début");
+      const nom = `${me.prenom}${me.nom ? " " + me.nom : ""}`;
+      const subject = `Arrêt maladie – ${nom} – ${site.nom}`;
+      const body = `Bonjour,\n\nVeuillez trouver ci-joint mon arrêt maladie du ${numDate(d.date_debut)} au ${numDate(d.date_fin)}.\n\n${nom}\n${site.nom}\nCode employé : ${me.code}\n\nCordialement`;
+      try { await api.createAbsence({ type: "maladie", date_debut: d.date_debut, date_fin: d.date_fin, motif: "Arrêt envoyé par mail" }); } catch {}
+      location.href = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      closeSheet();
+      toast("Mail préparé : joins ton arrêt puis envoie-le");
+      render();
+    };
+  });
+}
+
+async function viewDemandes(main) {
+  const [rq, ab] = await Promise.all([api.requests(), api.absences()]);
+  const mineBtns = `<section class="grid2"><button class="btn mint" data-act="rq">Faire une demande</button><button class="btn mint" data-act="ab">Demander une absence</button><button class="btn mint" data-act="sick">Envoyer un arrêt maladie</button></section>`;
+  const base = { rq: requestSheet, ab: absenceSheet, sick: sickSheet };
+  const myRq = rq.filter((r) => r.user_id === me.id), myAb = ab.filter((a) => a.user_id === me.id);
+  const mineHtml = `<section class="list"><h2>Mes absences</h2>${myAb.map((a) => absItem(a, false)).join("") || `<div class="empty">Aucune demande d'absence.</div>`}</section>
+    <section class="list"><h2>Mes demandes</h2>${myRq.map((r) => rqItem(r, false)).join("") || `<div class="empty">Aucune demande.</div>`}</section>`;
+  if (!isMgr()) { main.innerHTML = `<h1>Demandes</h1>${mineBtns}${mineHtml}`; return actions(main, base); }
+
+  const site = curSite(), inScope = (x) => (!site || x.site_id === site) && x.user_id !== me.id;
+  const tab = state.dmTab;
+  const abL = ab.filter(inScope).filter((a) => (tab === "traiter") === (a.statut === "en_attente"));
+  const rqL = rq.filter(inScope).filter((r) => (tab === "traiter") === (r.statut !== "traitee"));
+  main.innerHTML = `<div class="seg">${[["traiter", "À traiter"], ["historique", "Historique"]].concat(me.role === "responsable" ? [["moi", "Mes demandes"]] : [])
+      .map(([k, l]) => `<button data-act="t" data-k="${k}" aria-pressed="${tab === k}">${l}</button>`).join("")}</div>
+    ${tab === "moi" ? `<h1>Mes demandes</h1>${mineBtns}${mineHtml}` : `
+    <h1>${tab === "traiter" ? "À traiter" : "Historique"}</h1>
+    <section class="list"><h2>Absences et congés</h2>${abL.map((a) => absItem(a, true)).join("") || `<div class="empty">Rien ici.</div>`}</section>
+    <section class="list"><h2>Demandes</h2>${rqL.map((r) => rqItem(r, true)).join("") || `<div class="empty">Rien ici.</div>`}</section>`}`;
+  actions(main, {
+    ...base,
+    t: (b) => { state.dmTab = b.dataset.k; render(); },
+    acc: (b) => decide(b.dataset.id, "acceptee"), ref: (b) => decide(b.dataset.id, "refusee"),
+    ans: (b) => answerSheet(rq.find((r) => r.id === b.dataset.id)),
+  });
+}
+const absItem = (a, mgr) => `<article class="item"><div class="row between"><h3>${esc(ABT[a.type])}${mgr ? " · " + esc(pname(a.user_id)) : ""}</h3>${tag(ABS[a.statut])}</div>
+  <p>${a.date_debut === a.date_fin ? "Le " + esc(longDate(a.date_debut)) : `Du ${esc(numDate(a.date_debut))} au ${esc(numDate(a.date_fin))}`}${mgr && !curSite() ? ` · <span class="mute">${esc(siteName(a.site_id))}</span>` : ""}</p>
+  ${a.motif ? `<p class="mute pre">${esc(a.motif)}</p>` : ""}${a.reponse ? `<p class="pre"><b>Réponse :</b> ${esc(a.reponse)}</p>` : ""}
+  ${mgr && a.statut === "en_attente" ? `<div class="row"><button class="btn small" data-act="acc" data-id="${a.id}">Accepter</button><button class="btn danger small" data-act="ref" data-id="${a.id}">Refuser</button></div>` : ""}
+  <p class="meta">${esc(ago(a.created_at))}</p></article>`;
+const rqItem = (r, mgr) => `<article class="item"><div class="row between"><h3>${esc(r.sujet)}</h3>${tag(RQS[r.statut])}</div>
+  <p class="meta">${esc(CAT[r.categorie])}${mgr ? " · " + esc(pname(r.user_id)) + (curSite() ? "" : " · " + esc(siteName(r.site_id))) : ""} · ${r.destinataire === "patron" ? "pour le patron" : "pour le responsable"} · ${esc(ago(r.created_at))}</p>
+  ${r.details ? `<p class="pre">${esc(r.details)}</p>` : ""}${r.reponse ? `<p class="pre"><b>Réponse :</b> ${esc(r.reponse)}</p>` : ""}
+  ${mgr ? `<div class="row"><button class="btn ghost small" data-act="ans" data-id="${r.id}">Répondre / changer le statut</button></div>` : ""}</article>`;
+
+function decide(id, statut) {
+  openSheet(`<h2>${statut === "acceptee" ? "Accepter" : "Refuser"} l'absence</h2>
+    <form id="df" class="list"><label class="f">Message pour l'employé (facultatif)<textarea name="r"></textarea></label>
+    <div class="row"><button class="btn ${statut === "refusee" ? "danger" : ""}">${statut === "acceptee" ? "Accepter" : "Refuser"}</button><button type="button" class="btn ghost" data-close>Annuler</button></div></form>`, (p) => {
+    p.querySelector("#df").onsubmit = async (e) => { e.preventDefault(); await run(() => api.decideAbsence(id, statut, formData(e.target).r), "Réponse envoyée"); closeSheet(); render(); };
+  });
+}
+function answerSheet(r) {
+  openSheet(`<h2>${esc(r.sujet)}</h2><form id="qf" class="list">
+    <label class="f">Statut<select name="statut">${Object.entries(RQS).map(([k, [l]]) => `<option value="${k}" ${k === r.statut ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label class="f">Réponse (envoyée en message)<textarea name="reponse">${esc(r.reponse)}</textarea></label>
+    <div class="row"><button class="btn">Enregistrer</button><button type="button" class="btn ghost" data-close>Annuler</button></div></form>`, (p) => {
+    p.querySelector("#qf").onsubmit = async (e) => { e.preventDefault(); const d = formData(e.target); await run(() => api.answerRequest(r.id, d.statut, d.reponse), "Enregistré"); closeSheet(); render(); };
+  });
+}
+
+/* ---------------- Équipe ---------------- */
+async function viewEquipe(main) {
+  people = await api.people(null);
+  const site = curSite();
+  const list = site ? [site] : sites.map((s) => s.id);
+  const order = { patron: 0, responsable: 1, employe: 2 };
+  main.innerHTML = `<div class="row between"><h1>Équipe</h1><button class="btn" data-act="add">Ajouter une personne</button></div>
+    <p class="mute">Chaque personne se connecte avec son code et son PIN. Toi seul·e vois les codes ; le PIN n'est montré qu'à la création.</p>
+    ${list.map((sid) => { const ppl = people.filter((p) => p.site_id === sid).sort((a, b) => order[a.role] - order[b.role] || a.prenom.localeCompare(b.prenom));
+      return `<section class="list"><h2>${esc(siteName(sid))} <span class="mute">· ${ppl.filter((p) => p.actif && p.role === "employe").length} employé·e·s</span></h2>
+      <table class="data stack"><thead><tr><th>Nom</th><th>Rôle</th><th>Code</th><th></th></tr></thead><tbody>
+      ${ppl.map((p) => { const can = p.id !== me.id && (me.role === "patron" || p.role === "employe");
+        return `<tr><td><b>${esc(p.prenom)} ${esc(p.nom)}</b>${p.actif ? "" : " " + tag(["Désactivé", "no"])}</td><td>${esc(ROLE[p.role])}</td><td><code>${esc(p.code)}</code></td>
+        <td>${can ? `<div class="row"><button class="btn ghost small" data-act="pin" data-id="${p.id}">Nouveau PIN</button>
+          <button class="btn ${p.actif ? "danger" : "mint"} small" data-act="act" data-id="${p.id}" data-v="${p.actif ? 0 : 1}">${p.actif ? "Désactiver" : "Réactiver"}</button></div>` : ""}</td></tr>`; }).join("")}
+      </tbody></table></section>`; }).join("")}
+    ${me.role === "patron" ? `<section class="card"><h2>Adresse des arrêts maladie</h2><p class="mute">Le bouton « arrêt maladie » des employés ouvre un mail vers cette adresse.</p>
+      <form id="ef" class="list">${sites.map((s) => `<label class="f">${esc(s.nom)}<input type="email" name="${s.id}" value="${esc(s.email_arrets)}" placeholder="ex. rh@bubbleice.fr"></label>`).join("")}
+      <button class="btn">Enregistrer les adresses</button></form></section>` : ""}`;
+  main.querySelector("#ef")?.addEventListener("submit", async (e) => {
+    e.preventDefault(); const d = formData(e.target);
+    await run(async () => { for (const s of sites) if ((s.email_arrets || "") !== d[s.id]) await api.updateSite(s.id, { email_arrets: d[s.id].trim() }); }, "Adresses enregistrées");
+    sites = await api.sites();
+  });
+  actions(main, {
+    add: addPersonSheet,
+    pin: async (b) => { const r = await run(() => api.resetPin(b.dataset.id)); showCode(r, `Nouveau PIN pour ${pname(b.dataset.id)}`); },
+    act: async (b) => { await run(() => api.setActive(b.dataset.id, b.dataset.v === "1"), b.dataset.v === "1" ? "Compte réactivé" : "Compte désactivé"); render(); },
+  });
+}
+function addPersonSheet() {
+  const site = curSite() || "roubaix";
+  openSheet(`<div class="row between"><h2>Ajouter une personne</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <form id="pf" class="list">
+      <div class="grid2"><label class="f">Prénom<input name="prenom" required></label><label class="f">Nom<input name="nom"></label></div>
+      ${me.role === "patron" ? `<label class="f">Boutique<select name="site_id">${sites.map((s) => `<option value="${s.id}" ${s.id === site ? "selected" : ""}>${esc(siteName(s.id))}</option>`).join("")}</select></label>
+      <label class="f">Rôle<select name="role"><option value="employe">Employé·e</option><option value="responsable">Responsable</option></select></label>` : ""}
+      <button class="btn">Créer le code d'accès</button></form>`, (p) => {
+    p.querySelector("#pf").onsubmit = async (e) => {
+      e.preventDefault();
+      const d = { role: "employe", site_id: me.site_id, ...formData(e.target) };
+      const r = await run(() => api.createPerson(d));
+      people = await api.people(null);
+      showCode(r, `${d.prenom} est ajouté·e`);
+      render();
+    };
+  });
+}
+
+const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning, messages: viewMessages, demandes: viewDemandes, equipe: viewEquipe };
+
+if ("serviceWorker" in navigator) {
+  try { if (window.top === window) navigator.serviceWorker.register("sw.js").catch(() => {}); } catch {}
+}
+boot();

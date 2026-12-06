@@ -1,0 +1,109 @@
+// Fonction Supabase "admin-users" : création des comptes, codes et PIN.
+// Elle seule détient la clé service ; l'appli ne l'a jamais.
+// Actions : bootstrap (premier compte patron), create, reset_pin, set_active.
+// verify_jwt est désactivé : la fonction vérifie elle-même la session (getUser) ou le secret d'installation.
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const URL = Deno.env.get("SUPABASE_URL")!;
+const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const DOMAIN = Deno.env.get("LOGIN_DOMAIN") ?? "equipe.bubble-ice.app";
+const BOOT = Deno.env.get("BOOTSTRAP_SECRET") ?? "";
+const PREFIX: Record<string, string> = { roubaix: "RBX", lille: "LIL", lens: "LNS" };
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+const admin = createClient(URL, SERVICE, { auth: { persistSession: false } });
+
+function digits(n: number) {
+  const a = crypto.getRandomValues(new Uint32Array(n));
+  return Array.from(a, (x) => String(x % 10)).join("");
+}
+
+async function newCode(prefix: string) {
+  for (let i = 0; i < 20; i++) {
+    const code = `${prefix}-${digits(4)}`;
+    const { data } = await admin.from("profiles").select("id").eq("code", code).maybeSingle();
+    if (!data) return code;
+  }
+  throw new Error("Impossible de générer un code");
+}
+
+async function createAccount(p: { prenom: string; nom: string; role: string; site_id: string | null }) {
+  const prefix = p.role === "patron" ? "PAT" : PREFIX[p.site_id ?? ""];
+  if (!prefix) throw new Error("Boutique inconnue");
+  const code = await newCode(prefix);
+  const pin = digits(6);
+  const { data, error } = await admin.auth.admin.createUser({
+    email: `${code.toLowerCase()}@${DOMAIN}`,
+    password: pin,
+    email_confirm: true,
+  });
+  if (error) throw error;
+  const { error: e2 } = await admin.from("profiles").insert({
+    id: data.user.id, code, prenom: p.prenom.trim(), nom: (p.nom ?? "").trim(), role: p.role, site_id: p.site_id,
+  });
+  if (e2) { await admin.auth.admin.deleteUser(data.user.id); throw e2; }
+  return { id: data.user.id, code, pin };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  try {
+    const body = await req.json();
+
+    // Premier lancement : crée le compte patron, une seule fois.
+    if (body.action === "bootstrap") {
+      if (!BOOT || body.secret !== BOOT) return json({ error: "Code d'installation incorrect" }, 403);
+      const { count } = await admin.from("profiles").select("id", { count: "exact", head: true }).eq("role", "patron");
+      if ((count ?? 0) > 0) return json({ error: "Le compte patron existe déjà" }, 409);
+      if (!body.prenom?.trim()) return json({ error: "Prénom manquant" }, 400);
+      return json(await createAccount({ prenom: body.prenom, nom: body.nom ?? "", role: "patron", site_id: body.site_id ?? null }));
+    }
+
+    // Toutes les autres actions : l'appelant doit être connecté, patron ou responsable.
+    const token = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
+    const { data: who } = await admin.auth.getUser(token);
+    if (!who?.user) return json({ error: "Non connecté" }, 401);
+    const { data: me } = await admin.from("profiles").select("*").eq("id", who.user.id).single();
+    if (!me?.actif || me.role === "employe") return json({ error: "Accès refusé" }, 403);
+    const canSite = (s: string | null) => me.role === "patron" || (s !== null && s === me.site_id);
+
+    async function target(id: string) {
+      const { data: t } = await admin.from("profiles").select("*").eq("id", id).single();
+      if (!t || t.id === me.id || !canSite(t.site_id) || (me.role !== "patron" && t.role !== "employe")) throw new Error("Accès refusé");
+      return t;
+    }
+
+    if (body.action === "create") {
+      const role = me.role === "patron" ? body.role : "employe";
+      if (!["responsable", "employe"].includes(role)) return json({ error: "Rôle invalide" }, 400);
+      if (!canSite(body.site_id)) return json({ error: "Accès refusé" }, 403);
+      if (!body.prenom?.trim()) return json({ error: "Prénom manquant" }, 400);
+      return json(await createAccount({ prenom: body.prenom, nom: body.nom ?? "", role, site_id: body.site_id }));
+    }
+
+    if (body.action === "reset_pin") {
+      const t = await target(body.user_id);
+      const pin = digits(6);
+      const { error } = await admin.auth.admin.updateUserById(t.id, { password: pin });
+      if (error) throw error;
+      return json({ code: t.code, pin });
+    }
+
+    if (body.action === "set_active") {
+      const t = await target(body.user_id);
+      await admin.from("profiles").update({ actif: !!body.actif }).eq("id", t.id);
+      await admin.auth.admin.updateUserById(t.id, { ban_duration: body.actif ? "none" : "876000h" });
+      return json({ ok: true });
+    }
+
+    return json({ error: "Action inconnue" }, 400);
+  } catch (e) {
+    return json({ error: (e as Error).message }, 400);
+  }
+});

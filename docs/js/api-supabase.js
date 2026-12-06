@@ -1,0 +1,131 @@
+// Connexion à Supabase : même interface que api-demo.js.
+// Les règles d'accès (qui voit quoi) sont appliquées par la base elle-même (schema.sql).
+export async function createSupabaseApi(cfg) {
+  const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm");
+  const sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
+  return new SupabaseApi(sb, cfg);
+}
+
+const ok = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
+
+class SupabaseApi {
+  constructor(sb, cfg) { this.sb = sb; this.cfg = cfg; this.demo = false; this.me = null; this.listeners = []; }
+
+  async loadMe(userId) {
+    this.me = ok(await this.sb.from("profiles").select("*").eq("id", userId).single());
+    if (!this.me.actif) { await this.sb.auth.signOut(); throw new Error("Compte désactivé"); }
+    this.listen();
+    return this.me;
+  }
+  async session() {
+    const { data } = await this.sb.auth.getSession();
+    if (!data.session) return null;
+    try { return await this.loadMe(data.session.user.id); } catch { return null; }
+  }
+  async login(code, pin) {
+    const email = `${code.trim().toLowerCase()}@${this.cfg.loginDomain}`;
+    const { data, error } = await this.sb.auth.signInWithPassword({ email, password: pin.trim() });
+    if (error) throw new Error("Code ou PIN incorrect");
+    return this.loadMe(data.user.id);
+  }
+  async logout() { await this.sb.removeAllChannels(); await this.sb.auth.signOut(); this.me = null; }
+
+  // Notifications en direct : chaque nouveau message reçu déclenche un rafraîchissement.
+  listen() {
+    if (this.chan) return;
+    this.chan = this.sb.channel("inbox-" + this.me.id)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "message_recipients", filter: `user_id=eq.${this.me.id}` },
+        () => this.listeners.forEach((f) => f()))
+      .subscribe();
+  }
+  onNotify(cb) { this.listeners.push(cb); }
+
+  async sites() { return ok(await this.sb.from("sites").select("*").order("nom")); }
+  async updateSite(id, patch) { ok(await this.sb.from("sites").update(patch).eq("id", id)); }
+  async people(site) {
+    let q = this.sb.from("profiles").select("*").order("prenom");
+    if (site) q = q.eq("site_id", site);
+    return ok(await q);
+  }
+
+  async myTimesheet(date) { return ok(await this.sb.from("timesheets").select("*").eq("user_id", this.me.id).eq("work_date", date).maybeSingle()); }
+  async myTimesheets(from, to) {
+    return ok(await this.sb.from("timesheets").select("*").eq("user_id", this.me.id).gte("work_date", from).lte("work_date", to));
+  }
+  async timesheets(site, from, to = from) {
+    let q = this.sb.from("timesheets").select("*").gte("work_date", from).lte("work_date", to);
+    if (site) q = q.eq("site_id", site);
+    return ok(await q);
+  }
+  async saveTimesheet(row) {
+    const { id, valide, ...r } = row;
+    ok(await this.sb.from("timesheets").upsert({ ...r, updated_at: new Date().toISOString() }, { onConflict: "user_id,work_date" }));
+  }
+  async validateTimesheet(id, valide) { ok(await this.sb.from("timesheets").update({ valide, valide_par: valide ? this.me.id : null }).eq("id", id)); }
+
+  async myShifts(from, to) {
+    return ok(await this.sb.from("shifts").select("*").eq("user_id", this.me.id).gte("work_date", from).lte("work_date", to));
+  }
+  async shifts(site, from, to) {
+    let q = this.sb.from("shifts").select("*").gte("work_date", from).lte("work_date", to);
+    if (site) q = q.eq("site_id", site);
+    return ok(await q);
+  }
+  async saveShift(row) { const { id, ...r } = row; ok(await this.sb.from("shifts").upsert(r, { onConflict: "user_id,work_date" })); }
+  async deleteShift(id) { ok(await this.sb.from("shifts").delete().eq("id", id)); }
+
+  async inbox() {
+    const rows = ok(await this.sb.from("message_recipients").select("read_at, reponse, messages(*)").eq("user_id", this.me.id));
+    return rows.filter((r) => r.messages).map((r) => ({ ...r.messages, read_at: r.read_at, reponse: r.reponse }))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+  async markRead(id) {
+    ok(await this.sb.from("message_recipients").update({ read_at: new Date().toISOString() }).eq("message_id", id).eq("user_id", this.me.id).is("read_at", null));
+  }
+  async answerDispo(id, rep) {
+    ok(await this.sb.from("message_recipients").update({ reponse: rep, read_at: new Date().toISOString() }).eq("message_id", id).eq("user_id", this.me.id));
+  }
+  async sent() {
+    let q = this.sb.from("messages").select("*, recipients:message_recipients(user_id, read_at, reponse)").neq("kind", "systeme")
+      .order("created_at", { ascending: false }).limit(60);
+    if (this.me.role !== "patron") q = q.eq("sender_id", this.me.id);
+    return ok(await q);
+  }
+  async free(date, site) {
+    const [people, sh, ab] = await Promise.all([
+      this.people(this.me.role === "responsable" ? this.me.site_id : site),
+      this.sb.from("shifts").select("user_id").eq("work_date", date).then(ok),
+      this.sb.from("absences").select("user_id").in("statut", ["acceptee", "signalee"]).lte("date_debut", date).gte("date_fin", date).then(ok),
+    ]);
+    const busy = new Set([...sh, ...ab].map((x) => x.user_id));
+    return people.filter((p) => p.actif && p.role === "employe" && !busy.has(p.id));
+  }
+  async sendMessage({ cible, titre, corps, user, site, date }) {
+    return ok(await this.sb.rpc("send_message", { cible, titre, corps, p_user: user || null, p_site: site || null, p_date: date || null }));
+  }
+
+  async requests() { return ok(await this.sb.from("requests").select("*").order("created_at", { ascending: false }).limit(200)); }
+  async createRequest(r) { ok(await this.sb.from("requests").insert({ ...r, user_id: this.me.id, site_id: this.me.site_id })); }
+  async answerRequest(id, statut, reponse) { ok(await this.sb.rpc("answer_request", { p_id: id, p_statut: statut, p_reponse: reponse || "" })); }
+
+  async absences() { return ok(await this.sb.from("absences").select("*").order("created_at", { ascending: false }).limit(200)); }
+  async createAbsence(a) {
+    ok(await this.sb.from("absences").insert({ ...a, user_id: this.me.id, site_id: this.me.site_id, statut: a.type === "maladie" ? "signalee" : "en_attente" }));
+  }
+  async decideAbsence(id, statut, reponse) { ok(await this.sb.rpc("decide_absence", { p_id: id, p_statut: statut, p_reponse: reponse || "" })); }
+
+  async fn(body) {
+    const { data, error } = await this.sb.functions.invoke("admin-users", { body });
+    if (error) {
+      let msg = error.message;
+      try { msg = (await error.context.json()).error || msg; } catch {}
+      throw new Error(msg);
+    }
+    if (data?.error) throw new Error(data.error);
+    return data;
+  }
+  async createPerson(p) { return this.fn({ action: "create", ...p }); }
+  async resetPin(id) { return this.fn({ action: "reset_pin", user_id: id }); }
+  async setActive(id, actif) { return this.fn({ action: "set_active", user_id: id, actif }); }
+  async bootstrap(p) { return this.fn({ action: "bootstrap", ...p }); }
+}
