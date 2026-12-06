@@ -1,6 +1,6 @@
 // Service worker : garde l'appli disponible même avec un réseau faible.
 // Les données (heures, planning…) viennent toujours du serveur ; seuls les fichiers de l'appli sont mis en cache.
-const CACHE = "bubble-ice-v13";
+const CACHE = "bubble-ice-v14";
 const FILES = ["./", "index.html", "styles.css", "manifest.webmanifest", "js/config.js", "js/app.js", "js/util.js",
   "js/api-demo.js", "js/api-supabase.js", "icons/logo.png", "icons/icon-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" }))))); self.skipWaiting(); });
@@ -18,4 +18,22 @@ self.addEventListener("fetch", (e) => {
     if (r.ok) { const c = r.clone(); caches.open(CACHE).then((x) => x.put(e.request, c)); }
     return r;
   }).catch(() => caches.match(e.request)));
+});
+
+// Notifications push : affichées même quand l'appli est fermée.
+self.addEventListener("push", (e) => {
+  let n = {};
+  try { n = e.data ? e.data.json() : {}; } catch { n = { title: "Bubble Ice", body: e.data ? e.data.text() : "" }; }
+  e.waitUntil(self.registration.showNotification(n.title || "Bubble Ice", {
+    body: n.body || "", icon: "icons/icon-192.png", badge: "icons/icon-192.png", tag: n.tag, data: { url: n.url || "#accueil" },
+  }));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL("./" + (e.notification.data?.url || ""), self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((cs) => {
+    const c = cs.find((x) => x.url.startsWith(self.registration.scope));
+    if (c) { c.navigate(url).catch(() => {}); return c.focus(); }
+    return self.clients.openWindow(url);
+  }));
 });

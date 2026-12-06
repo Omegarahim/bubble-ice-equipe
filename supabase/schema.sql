@@ -366,3 +366,92 @@ alter policy ts_read on public.timesheets
 
 -- Coupures entre deux services le même jour (ni travail ni pause) : [{"debut":"16:00","fin":"20:00"}]
 alter table public.timesheets add column if not exists coupures jsonb not null default '[]';
+
+-- =====================================================================
+-- Notifications push (téléphone, même appli fermée)
+-- =====================================================================
+create extension if not exists pg_net;
+
+-- Réglages privés : lisibles seulement par la fonction push (clé service). Aucune policy = aucun accès pour l'appli.
+create table if not exists public.push_config (
+  id            int primary key default 1 check (id = 1),
+  hook_secret   text not null default replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''),
+  vapid_public  text,
+  vapid_private text
+);
+alter table public.push_config enable row level security;
+revoke all on public.push_config from anon, authenticated;
+insert into public.push_config (id) values (1) on conflict do nothing;
+
+-- Un abonnement par téléphone/navigateur.
+create table if not exists public.push_subscriptions (
+  endpoint    text primary key,
+  user_id     uuid not null references public.profiles(id) on delete cascade,
+  p256dh      text not null,
+  auth        text not null,
+  created_at  timestamptz not null default now()
+);
+alter table public.push_subscriptions enable row level security;
+revoke all on public.push_subscriptions from anon, authenticated;
+create index if not exists push_subscriptions_user on public.push_subscriptions (user_id);
+
+-- Enregistrer / retirer l'abonnement de ce téléphone pour la personne connectée.
+create or replace function public.save_push(p_endpoint text, p_p256dh text, p_auth text)
+returns void language sql security definer set search_path = public as $$
+  insert into push_subscriptions (endpoint, user_id, p256dh, auth) values (p_endpoint, auth.uid(), p_p256dh, p_auth)
+  on conflict (endpoint) do update set user_id = auth.uid(), p256dh = excluded.p256dh, auth = excluded.auth, created_at = now();
+$$;
+create or replace function public.remove_push(p_endpoint text)
+returns void language sql security definer set search_path = public as $$
+  delete from push_subscriptions where endpoint = p_endpoint and user_id = auth.uid();
+$$;
+revoke execute on function public.save_push(text, text, text), public.remove_push(text) from public, anon;
+grant execute on function public.save_push(text, text, text), public.remove_push(text) to authenticated;
+
+-- Appel de la fonction push (après validation de la transaction, sans jamais bloquer l'action).
+create or replace function public.push_hook(p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare s text;
+begin
+  select hook_secret into s from push_config where id = 1;
+  perform net.http_post(
+    url := 'https://fnmpnexxwixhugfkrblq.supabase.co/functions/v1/push',
+    body := p,
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-hook-secret', s));
+exception when others then null;
+end $$;
+revoke execute on function public.push_hook(jsonb) from public, anon, authenticated;
+
+create or replace function public.push_on_recipients() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare items jsonb;
+begin
+  if tg_op = 'INSERT' then
+    select jsonb_agg(jsonb_build_object('m', message_id, 'u', user_id)) into items from nt;
+    if items is not null then perform push_hook(jsonb_build_object('type', 'message', 'items', items)); end if;
+  else
+    select jsonb_agg(jsonb_build_object('m', n.message_id, 'u', n.user_id, 'r', n.reponse)) into items
+    from nt n join ot o using (message_id, user_id)
+    where n.reponse is not null and n.reponse is distinct from o.reponse;
+    if items is not null then perform push_hook(jsonb_build_object('type', 'dispo_reply', 'items', items)); end if;
+  end if;
+  return null;
+end $$;
+drop trigger if exists push_recipients_ins on public.message_recipients;
+create trigger push_recipients_ins after insert on public.message_recipients
+  referencing new table as nt for each statement execute function public.push_on_recipients();
+drop trigger if exists push_recipients_upd on public.message_recipients;
+create trigger push_recipients_upd after update on public.message_recipients
+  referencing old table as ot new table as nt for each statement execute function public.push_on_recipients();
+
+create or replace function public.push_on_row() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  perform push_hook(jsonb_build_object('type', tg_argv[0], 'id', new.id));
+  return null;
+end $$;
+drop trigger if exists push_requests_ins on public.requests;
+create trigger push_requests_ins after insert on public.requests for each row execute function public.push_on_row('request');
+drop trigger if exists push_absences_ins on public.absences;
+create trigger push_absences_ins after insert on public.absences for each row execute function public.push_on_row('absence');
+revoke execute on function public.push_on_recipients(), public.push_on_row() from public, anon, authenticated;

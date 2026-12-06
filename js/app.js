@@ -69,6 +69,7 @@ async function start() {
   if (isMgr()) [people, directory] = await Promise.all([api.people(null), api.directory()]);
   api.onNotify(async () => { await refreshBadges(); toast("Nouveau message"); if (view === "messages") render(); });
   renderShell();
+  pushRefresh();
   window.addEventListener("hashchange", route);
   route();
 }
@@ -95,7 +96,7 @@ function renderShell() {
       `<a href="#${k}" data-tab="${k}">${icon(k)}<span>${l}</span><span class="dot" data-dot="${k}" hidden></span></a>`).join("")}</nav>
     <main id="main"></main>
   </div>`;
-  document.getElementById("logout").onclick = async () => { await api.logout(); location.hash = ""; location.reload(); };
+  document.getElementById("logout").onclick = async () => { await pushOff(); await api.logout(); location.hash = ""; location.reload(); };
   document.getElementById("sites")?.addEventListener("click", (e) => {
     const b = e.target.closest("[data-site]"); if (!b) return;
     siteFilter = b.dataset.site || null;
@@ -245,10 +246,10 @@ async function viewAccueil(main) {
       <button class="btn mint" data-act="ab">Demander une absence</button>
       <button class="btn mint" data-act="sick">Envoyer un arrêt maladie</button>
     </section>
-    ${installHint()}
+    ${pushCard()}${installHint()}
     <section class="list"><div class="row between"><h2>Derniers messages</h2><a href="#messages">Tout voir</a></div>
       ${inbox.slice(0, 3).map(msgItem).join("") || `<div class="empty">Aucun message pour l'instant.</div>`}</section>`;
-  actions(main, { ...punchActions(ts, d, ps), rq: requestSheet, ab: absenceSheet, sick: sickSheet, hideinstall: hideInstall, ...dispoActions() });
+  actions(main, { ...punchActions(ts, d, ps), rq: requestSheet, ab: absenceSheet, sick: sickSheet, hideinstall: hideInstall, notif: enablePush, ...dispoActions() });
 }
 
 function punchCard(ts, site) {
@@ -274,6 +275,55 @@ function punchActions(ts, d, site) {
     again: () => save({ coupures: [...(ts.coupures || []), { debut: hm(ts.depart), fin: nowHM() }], depart: null }, "Nouveau service commencé"),
   };
 }
+/* ---------------- Notifications push ---------------- */
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+let pushOn = false; // abonnement actif sur ce téléphone
+function b64u(s) { const p = "=".repeat((4 - (s.length % 4)) % 4); const r = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(r, (c) => c.charCodeAt(0)); }
+async function swReady() { return Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error("Ouvre l'appli depuis son adresse pour activer les notifications")), 8000))]); }
+// Au démarrage : si les notifications sont déjà autorisées, on relie ce téléphone à la personne connectée.
+async function pushRefresh() {
+  if (api.demo || !pushSupported() || Notification.permission !== "granted") return;
+  try {
+    const reg = await swReady();
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(await api.pushKey()) });
+    await api.savePush(sub.toJSON()); pushOn = true;
+    document.querySelectorAll("[data-pushcard]").forEach((x) => x.remove());
+  } catch {}
+}
+async function enablePush() {
+  if (api.demo) return toast("Les notifications marchent dans la vraie appli, pas dans la démo");
+  if (isIOS && !standalone()) return toast("Sur iPhone : ajoute d'abord l'appli à l'écran d'accueil, puis ouvre-la depuis l'icône");
+  if (!pushSupported()) return toast("Ce navigateur ne gère pas les notifications");
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") return toast(perm === "denied" ? "Notifications bloquées : autorise-les dans les réglages du téléphone" : "Notifications pas activées");
+  await run(async () => {
+    const reg = await swReady();
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(await api.pushKey()) });
+    await api.savePush(sub.toJSON());
+  }, "Notifications activées");
+  pushOn = true; render();
+}
+// À la déconnexion : ce téléphone ne reçoit plus les notifications de cette personne.
+async function pushOff() {
+  if (api.demo || !pushSupported()) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = await reg?.pushManager.getSubscription();
+    if (sub) { await api.removePush(sub.endpoint).catch(() => {}); await sub.unsubscribe(); }
+  } catch {}
+}
+function pushCard() {
+  if (pushOn || (pushSupported() && Notification.permission === "granted" && !api.demo)) return "";
+  const what = isMgr() ? "les nouvelles demandes, congés, arrêts maladie et réponses de remplacement" : "tes messages, les demandes de remplacement et les réponses à tes demandes";
+  const ios = isIOS && !standalone() ? `<p class="mute">Sur iPhone, ajoute d'abord l'appli à l'écran d'accueil, puis ouvre-la depuis l'icône.</p>` : "";
+  const denied = pushSupported() && Notification.permission === "denied" ? `<p class="mute">Elles sont bloquées sur ce téléphone : autorise-les dans Réglages → Notifications.</p>` : "";
+  return `<section class="card" data-pushcard><h3>Recevoir les notifications</h3><p>Sois prévenu·e sur ton téléphone, même appli fermée : ${what}.</p>${ios}${denied}
+    <button class="btn" data-act="notif">Activer les notifications</button></section>`;
+}
+
 function installHint() {
   let hidden = false; try { hidden = localStorage.getItem("bubble-hide-install") === "1"; } catch {}
   if (hidden || matchMedia("(display-mode: standalone)").matches || navigator.standalone) return "";
@@ -301,6 +351,7 @@ async function accueilManager(main) {
       <h1>Bonjour ${esc(me.prenom)}</h1>
       <div class="row"><button class="btn" data-act="general">Message à toute l'équipe</button><button class="btn" data-act="replace">Trouver un remplaçant</button></div>
     </section>
+    ${pushCard()}
     <section class="stats">
       <div class="stat"><b>${new Set(sh.map((s) => s.user_id)).size}</b><span>en service aujourd'hui</span></div>
       <a class="stat" href="#demandes"><b>${abP.length}</b><span>absences à valider</span></a>
@@ -316,7 +367,7 @@ async function accueilManager(main) {
     </section>
     ${showPunch ? punchCard(myTs, ps) : ""}
     ${installHint()}`;
-  actions(main, { general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, ...(showPunch ? punchActions(myTs, d, ps) : {}) });
+  actions(main, { general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, notif: enablePush, ...(showPunch ? punchActions(myTs, d, ps) : {}) });
 }
 
 /* ---------------- Heures ---------------- */
@@ -882,7 +933,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.13"; // garder identique à version.json
+const APP_VERSION = "2026-12-06.14"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

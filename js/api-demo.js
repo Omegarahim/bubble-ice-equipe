@@ -91,6 +91,9 @@ export class DemoApi {
     this.db.me = p.id; this.save(); return this.clean(p);
   }
   async logout() { this.db.me = null; this.save(); }
+  async pushKey() { throw new Error("Les notifications marchent dans la vraie appli, pas dans la démo"); }
+  async savePush() {}
+  async removePush() {}
   onNotify(cb) { this.listeners.push(cb); }
   notify() { this.listeners.forEach((f) => f()); }
 

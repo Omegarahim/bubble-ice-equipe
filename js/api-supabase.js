@@ -29,6 +29,13 @@ class SupabaseApi {
     return this.loadMe(data.user.id);
   }
   async logout() { await this.sb.removeAllChannels(); await this.sb.auth.signOut(); this.me = null; }
+  // Notifications push
+  async pushKey() {
+    const r = await fetch(`${this.cfg.supabaseUrl}/functions/v1/push?key`);
+    const j = await r.json(); if (!j.key) throw new Error("Notifications indisponibles"); return j.key;
+  }
+  async savePush(sub) { ok(await this.sb.rpc("save_push", { p_endpoint: sub.endpoint, p_p256dh: sub.keys.p256dh, p_auth: sub.keys.auth })); }
+  async removePush(endpoint) { ok(await this.sb.rpc("remove_push", { p_endpoint: endpoint })); }
 
   // Notifications en direct : chaque nouveau message reçu déclenche un rafraîchissement.
   listen() {
