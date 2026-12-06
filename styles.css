@@ -2,18 +2,19 @@
 VOICE: une appli de travail, claire et rapide, avec la gaieté d'un bar à bubble tea.
 IDEA: le gobelet Bubble Ice : couvercle, paille, perles. Les cartes sont des tickets de commande.
 PICTURE: un gobelet dessiné sur l'écran de connexion ; dans l'appli, l'outil lui-même.
-COLOUR and TYPE: blanc, framboise #e2336b dominante, menthe glacée en soutien, perle tapioca pour l'encre. Baloo 2 + Nunito Sans.
+COLOUR and TYPE: bleu Oxford #002147 pour les fonds, framboise #e2336b réservé à ce qui se touche, menthe en soutien. Baloo 2 + Nunito Sans.
 LAYOUT: barre d'onglets en bas sur téléphone, colonne latérale au-dessus de 900px, une colonne de contenu calme.
 */
 :root{
   color-scheme:light dark;
-  --bg:light-dark(#ffffff,#17111a);
-  --soft:light-dark(#fff3f6,#24182a);
-  --card:light-dark(#ffffff,#1f1723);
-  --line:light-dark(#f0dde3,#3a2b40);
-  --ink:light-dark(#22161c,#f7eef2);
-  --mute:light-dark(#6d5a63,#bfaab5);
+  --bg:light-dark(#ffffff,#0a1730);
+  --soft:light-dark(#eef2f8,#152a52);
+  --card:light-dark(#ffffff,#0f2144);
+  --line:light-dark(#dde3ee,#253b66);
+  --ink:light-dark(#0f1b33,#f1f4fa);
+  --mute:light-dark(#5a6680,#a9b6cf);
   --brand:#e2336b;
+  --navy:#002147;
   --brand-ink:#ffffff;
   --brand-deep:light-dark(#b81d50,#ff6b97);
   --mint:light-dark(#d8f5ec,#16352d);
@@ -43,14 +44,14 @@ a{color:var(--brand-deep)}
 
 /* ---------- Connexion ---------- */
 .login{min-height:100dvh;display:grid;grid-template-columns:minmax(0,1fr);align-content:center;gap:24px;
-  padding:calc(24px + var(--safe-t)) max(5vw,18px) calc(24px + var(--safe-b));background:var(--brand);color:#fff}
+  padding:calc(24px + var(--safe-t)) max(5vw,18px) calc(24px + var(--safe-b));background:var(--navy);color:#fff}
 .login .cup{width:min(220px,52vw);height:auto;margin:0 auto;display:block;filter:drop-shadow(0 12px 28px #0006)}
 .login h1{text-align:center;color:#fff}
 .login .sub{text-align:center;opacity:.9;margin-top:-14px}
-.login form{background:var(--card);color:var(--ink);border-radius:22px;padding:22px;display:grid;gap:14px;max-width:420px;width:100%;margin:0 auto;box-shadow:0 18px 40px #6d0b2c40}
+.login form{background:var(--card);color:var(--ink);border-radius:22px;padding:22px;display:grid;gap:14px;max-width:420px;width:100%;margin:0 auto;box-shadow:0 18px 40px #00081a66}
 .login .demo{max-width:420px;margin:0 auto;width:100%;font-size:14px;background:#ffffff22;border-radius:16px;padding:14px 16px}
 .login .demo b{display:block;margin-bottom:6px}
-.login .demo button{background:#fff;color:var(--brand-deep);border:0;border-radius:999px;padding:8px 14px;margin:4px 6px 0 0;min-height:40px;font-weight:700;cursor:pointer}
+.login .demo button{background:var(--brand);color:#fff;border:0;border-radius:999px;padding:8px 14px;margin:4px 6px 0 0;min-height:40px;font-weight:700;cursor:pointer}
 .code-in{text-transform:uppercase;letter-spacing:.08em}
 
 /* ---------- Structure ---------- */
@@ -66,7 +67,7 @@ nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--card)
   display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);padding:6px 4px calc(6px + var(--safe-b))}
 nav.tabs a{display:grid;justify-items:center;gap:2px;padding:6px 2px;min-height:52px;text-decoration:none;color:var(--mute);font-size:12px;font-weight:700;border-radius:12px;position:relative}
 nav.tabs a svg{width:24px;height:24px}
-nav.tabs a[aria-current=page]{color:var(--brand-deep);background:var(--soft)}
+nav.tabs a[aria-current=page]{color:var(--brand-deep);background:light-dark(#fdeef3,#2a1d3f)}
 .dot[hidden]{display:none!important}
 .dot{position:absolute;top:2px;left:calc(50% + 6px);background:var(--brand);color:#fff;font-size:11px;min-width:18px;height:18px;border-radius:9px;display:grid;place-items:center;padding:0 5px}
 @media(min-width:900px){
@@ -83,8 +84,8 @@ nav.tabs a[aria-current=page]{color:var(--brand-deep);background:var(--soft)}
 .seg button{border:1.5px solid var(--line);background:var(--card);border-radius:999px;padding:8px 16px;min-height:44px;font-weight:700;cursor:pointer}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .card{background:var(--card);border:1.5px solid var(--line);border-radius:var(--r);padding:18px;display:grid;gap:12px}
-.card.hero{background:var(--brand);color:#fff;border:0}
-.card.hero .mute{color:#ffe3ec}
+.card.hero{background:var(--navy);color:#fff;border:1px solid #1d3a6b}
+.card.hero .mute{color:#b9c7e0}
 .card.mint{background:var(--mint);border-color:transparent}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .row.between{justify-content:space-between}
@@ -105,7 +106,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 .btn.mint{background:var(--mint);color:var(--mint-ink)}
 .btn.danger{background:var(--red);color:var(--red-ink)}
 .btn[disabled]{opacity:.5;cursor:default}
-.card.hero .btn{background:#fff;color:var(--brand-deep)}
+.card.hero .btn{background:var(--brand);color:#fff}
 .timefield{display:flex;gap:8px}
 .timefield input{flex:1}
 .timefield button{flex:none}
@@ -155,7 +156,7 @@ td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-n
 }
 
 /* Feuille du bas (formulaires) */
-.sheet{position:fixed;inset:0;z-index:20;background:#1a0b1199;display:grid;align-items:end;justify-items:center}
+.sheet{position:fixed;inset:0;z-index:20;background:#00081acc;display:grid;align-items:end;justify-items:center}
 .sheet[hidden]{display:none}
 .sheet .panel{background:var(--bg);width:min(560px,100%);max-height:92dvh;overflow:auto;border-radius:22px 22px 0 0;padding:20px 18px calc(20px + var(--safe-b));display:grid;gap:14px;animation:up .22s ease-out}
 @media(min-width:700px){.sheet{align-items:center}.sheet .panel{border-radius:22px}}
