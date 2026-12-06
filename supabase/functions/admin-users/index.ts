@@ -1,6 +1,6 @@
 // Fonction Supabase "admin-users" : création des comptes, codes et PIN.
 // Elle seule détient la clé service ; l'appli ne l'a jamais.
-// Actions : bootstrap (premier compte patron), create, reset_pin, set_active.
+// Actions : bootstrap (premier compte patron), reset_patron, create, reset_pin, set_active.
 // verify_jwt est désactivé : la fonction vérifie elle-même la session (getUser) ou le secret d'installation.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -65,7 +65,6 @@ Deno.serve(async (req) => {
       return json(await createAccount({ prenom: body.prenom, nom: body.nom ?? "", role: "patron", site_id: body.site_id ?? null }));
     }
 
-    // Toutes les autres actions : l'appelant doit être connecté, patron ou responsable.
     // PIN du patron perdu : un nouveau PIN avec la phrase d'installation.
     if (body.action === "reset_patron") {
       if (!BOOT || body.secret !== BOOT) return json({ error: "Code d'installation incorrect" }, 403);
@@ -78,6 +77,7 @@ Deno.serve(async (req) => {
       return json({ code: p.code, pin });
     }
 
+    // Toutes les autres actions : l'appelant doit être connecté, patron ou responsable.
     const token = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
     const { data: who } = await admin.auth.getUser(token);
     if (!who?.user) return json({ error: "Non connecté" }, 401);
