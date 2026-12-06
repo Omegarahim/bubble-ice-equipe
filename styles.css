@@ -149,10 +149,12 @@ table.data th{font-size:13px;color:var(--mute)}
 td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 @media(max-width:600px){
   table.data{font-size:14px}
-  .stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}
-  .stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}
-  .stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute);font-size:13px}
-  .stack td:empty{display:none}
+  table.stack thead{display:none}table.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}
+  table.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}
+  table.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute);font-size:13px}
+  table.stack td:empty{display:none}
+  table.stack td:not([data-l]){padding-inline-start:0}
+  table.stack td:first-child{font-size:15px}
 }
 
 /* Feuille du bas (formulaires) */

@@ -122,6 +122,14 @@ async function refreshBadges() {
   set("messages", unread); set("demandes", pending);
 }
 
+// Sur téléphone, les tableaux .stack s'affichent en fiches : chaque case reprend le titre de sa colonne.
+function labelStacks(root) {
+  root.querySelectorAll("table.stack").forEach((t) => {
+    const heads = [...t.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+    t.querySelectorAll("tbody tr").forEach((tr) => [...tr.children].forEach((td, i) => { if (heads[i] && !td.dataset.l) td.dataset.l = heads[i]; }));
+  });
+}
+
 async function render() {
   const main = document.getElementById("main");
   if (!main) return;
@@ -129,6 +137,7 @@ async function render() {
   main.onclick = null; main.onchange = null; main.oninput = null;
   try {
     await VIEWS[view](main);
+    labelStacks(main);
   } catch (e) {
     console.error(e);
     main.innerHTML = `<div class="empty">Impossible de charger cette page : ${esc(e.message)}</div>`;
@@ -328,7 +337,7 @@ function tsForm(ts, who) {
     </div>
     <div class="f"><b>Pauses</b><div id="pauses" class="list">${(t.pauses || []).map((p, i) => pauseRow(p, i, dis)).join("")}</div>
       ${lock ? "" : `<button type="button" class="chip add" data-addpause>+ Ajouter une pause</button>`}</div>
-    <div class="f"><b>Coupure entre deux services</b><span class="mute">Ex. fini à 16h, revenu à 20h : ce temps ne compte ni en travail ni en pause.</span>
+    <div class="f"><b>Coupure entre deux services</b><span class="mute" style="display:block;font-weight:400">Ex. fini à 16h, revenu à 20h : ce temps ne compte ni en travail ni en pause.</span>
       <div id="coupures" class="list">${(t.coupures || []).map((p) => pauseRow(p, 0, dis, "coupure")).join("")}</div>
       ${lock ? "" : `<button type="button" class="chip add" data-addcoupure>+ Ajouter une coupure</button>`}</div>
     <div class="f"><b>Repas consommé</b><div class="grid2">${step("plats", "Plats")}${step("boissons", "Boissons")}</div></div>
@@ -873,7 +882,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.11"; // garder identique à version.json
+const APP_VERSION = "2026-12-06.12"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
