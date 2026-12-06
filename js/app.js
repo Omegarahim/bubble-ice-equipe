@@ -71,6 +71,7 @@ async function start() {
   renderShell();
   pushRefresh();
   window.addEventListener("hashchange", route);
+  await openFromNotification();
   route();
 }
 
@@ -106,7 +107,13 @@ function renderShell() {
 }
 
 function route() {
-  const h = location.hash.slice(1);
+  // "#messages/recus" : ouvre un menu sur un onglet précis (liens des notifications).
+  const [h, sub] = location.hash.slice(1).split("/");
+  if (sub) {
+    if (h === "messages" && ["envoyer", "envoyes", "recus"].includes(sub)) state.msgTab = sub;
+    if (h === "demandes" && ["traiter", "historique", "moi"].includes(sub)) state.dmTab = sub;
+    history.replaceState(null, "", "#" + h);
+  }
   view = tabsFor().some(([k]) => k === h) ? h : "accueil";
   document.querySelectorAll("nav.tabs a").forEach((a) => a.dataset.tab === view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   render();
@@ -276,6 +283,19 @@ function punchActions(ts, d, site) {
   };
 }
 /* ---------------- Notifications push ---------------- */
+// Toucher une notification : aller directement au bon menu et au bon onglet.
+function goTo(hash) { if (!hash) return; if (location.hash === hash) route(); else location.hash = hash; }
+if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.type === "open" && me) goTo(e.data.hash); });
+async function openFromNotification() {
+  try {
+    if (!("caches" in window)) return;
+    const c = await caches.open("bubble-ice-open");
+    const r = await c.match("open"); if (!r) return;
+    await c.delete("open");
+    const { hash, at } = await r.json();
+    if (Date.now() - at < 120000) goTo(hash);
+  } catch {}
+}
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
@@ -937,7 +957,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.15"; // garder identique à version.json
+const APP_VERSION = "2026-12-06.16"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

@@ -76,7 +76,7 @@ Deno.serve(async (req) => {
         if (!m) continue;
         const title = m.kind === "dispo" ? `Remplacement : ${m.titre}` : m.titre;
         const from = m.sender_nom && m.kind !== "systeme" ? `${m.sender_nom} : ` : "";
-        sends.push({ users, note: { title, body: cut(from + (m.corps || "")), url: "#messages", tag: "msg-" + mid } });
+        sends.push({ users, note: { title, body: cut(from + (m.corps || "")), url: "#messages/recus", tag: "msg-" + mid } });
       }
     }
 
@@ -88,7 +88,7 @@ Deno.serve(async (req) => {
         const oui = it.r === "oui";
         sends.push({ users: [m.sender_id], note: {
           title: oui ? `${p.prenom} est dispo` : `${p.prenom} n'est pas dispo`,
-          body: `Remplacement du ${fr(m.ref_date)}${oui ? " : tu peux le mettre au planning." : "."}`, url: "#messages", tag: "dispo-" + it.m + it.u } });
+          body: `Remplacement du ${fr(m.ref_date)}${oui ? " : tu peux le mettre au planning." : "."}`, url: "#messages/envoyes", tag: "dispo-" + it.m + it.u } });
       }
     }
 
@@ -97,7 +97,7 @@ Deno.serve(async (req) => {
       if (r) {
         const p = await person(r.user_id);
         sends.push({ users: await managers(r.site_id, r.destinataire === "patron", r.user_id), note: {
-          title: `Nouvelle demande · ${p.prenom} (${SITES[r.site_id] ?? r.site_id})`, body: cut(r.sujet + (r.details ? " : " + r.details : "")), url: "#demandes", tag: "rq-" + r.id } });
+          title: `Nouvelle demande · ${p.prenom} (${SITES[r.site_id] ?? r.site_id})`, body: cut(r.sujet + (r.details ? " : " + r.details : "")), url: "#demandes/traiter", tag: "rq-" + r.id } });
       }
     }
 
@@ -108,7 +108,7 @@ Deno.serve(async (req) => {
         const what = a.type === "maladie" ? "Arrêt maladie" : a.type === "conge" ? "Demande de congé" : "Demande d'absence";
         const dates = a.date_debut === a.date_fin ? `Le ${fr(a.date_debut)}` : `Du ${fr(a.date_debut)} au ${fr(a.date_fin)}`;
         sends.push({ users: await managers(a.site_id, false, a.user_id), note: {
-          title: `${what} · ${p.prenom} (${SITES[a.site_id] ?? a.site_id})`, body: dates + (a.statut === "en_attente" ? " · à valider" : ""), url: "#demandes", tag: "ab-" + a.id } });
+          title: `${what} · ${p.prenom} (${SITES[a.site_id] ?? a.site_id})`, body: dates + (a.statut === "en_attente" ? " · à valider" : ""), url: "#demandes/traiter", tag: "ab-" + a.id } });
       }
     }
 
