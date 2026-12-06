@@ -29,6 +29,9 @@ class SupabaseApi {
     return this.loadMe(data.user.id);
   }
   async logout() { await this.sb.removeAllChannels(); await this.sb.auth.signOut(); this.me = null; }
+  // Tutoriel : vu une fois par compte (copie locale si le réseau manque au moment de fermer)
+  async tutoSeen() { try { if (localStorage.getItem("bubble-tuto-" + this.me.id)) return true; } catch {} return !!this.me.tuto_vu; }
+  async markTutoSeen() { try { localStorage.setItem("bubble-tuto-" + this.me.id, "1"); } catch {} this.me.tuto_vu = true; ok(await this.sb.rpc("tuto_vu")); }
   // Notifications push
   async pushKey() {
     const r = await fetch(`${this.cfg.supabaseUrl}/functions/v1/push?key`);

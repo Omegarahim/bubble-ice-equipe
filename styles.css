@@ -179,3 +179,19 @@ td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-n
 .settings .seg{flex-wrap:wrap}
 .btn.logout{background:#d92d20;color:#fff;display:block;margin:22px auto 4px;min-width:220px}
 .btn.logout:hover{background:#b42318}
+
+/* Tutoriel */
+.tuto{position:fixed;inset:0;z-index:40;background:var(--bg);display:grid;justify-items:center;align-items:start;padding:calc(12px + var(--safe-t)) 16px calc(12px + var(--safe-b));overflow:auto}
+.tuto-card{width:min(440px,100%);display:grid;gap:10px;text-align:center}
+.tuto-top{display:flex;justify-content:space-between;align-items:center}
+.tuto-skip{background:none;border:0;color:var(--mute);opacity:.75;font:inherit;font-size:14px;font-weight:700;padding:8px 4px;cursor:pointer}
+.tuto-pic{display:flex;align-items:center;justify-content:center;height:min(50vh,450px);overflow:hidden}
+.tuto-pic img{max-height:min(50vh,450px);max-width:100%;border-radius:18px;border:1px solid var(--line);box-shadow:0 10px 30px #00214722}
+.tuto-pic img.tuto-logo{width:150px;height:150px;border-radius:50%;border:0;box-shadow:none}
+.tuto h2{font-size:26px}
+.tuto p{margin:0;color:var(--ink);font-size:16px}
+.tuto-dots{display:flex;justify-content:center;gap:6px;margin-top:4px}
+.tuto-dots span{width:7px;height:7px;border-radius:50%;background:var(--line)}
+.tuto-dots span.on{background:var(--brand);width:18px;border-radius:4px}
+.tuto-nav{display:flex;justify-content:space-between;gap:10px;margin-top:6px}
+.tuto-nav .btn{min-width:130px}

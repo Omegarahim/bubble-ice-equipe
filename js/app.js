@@ -2,6 +2,7 @@ import { ymd, parseYmd, addDays, today, mondayOf, nowHM, hm, workedMinutes, paus
   longDate, shortDate, numDate, ago } from "./util.js";
 import { DemoApi } from "./api-demo.js";
 import { createSupabaseApi } from "./api-supabase.js";
+import { tutoCards } from "./tuto.js";
 
 const cfg = window.BUBBLE_CONFIG || {};
 const $app = document.getElementById("app");
@@ -73,6 +74,7 @@ async function start() {
   pushRefresh();
   window.addEventListener("hashchange", route);
   await openFromNotification();
+  if (!(await api.tutoSeen())) openTuto(true);
   route();
 }
 
@@ -349,6 +351,46 @@ function pushCard() {
     <button class="btn" data-act="notif">Activer les notifications</button></section>`;
 }
 
+/* ---------------- Tutoriel de prise en main ---------------- */
+// S'ouvre tout seul une seule fois par compte (première connexion), puis seulement via Paramètres → Tutoriel.
+function openTuto(first = false) {
+  const cards = tutoCards(me.role);
+  let i = 0;
+  const box = document.createElement("div");
+  box.className = "tuto"; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-label", "Tutoriel");
+  document.body.appendChild(box);
+  const done = async () => {
+    box.remove(); document.removeEventListener("keydown", keys);
+    if (first) { try { await api.markTutoSeen(); } catch {} }
+  };
+  const keys = (e) => { if (e.key === "Escape") done(); if (e.key === "ArrowRight" && i < cards.length - 1) { i++; draw(); } if (e.key === "ArrowLeft" && i > 0) { i--; draw(); } };
+  document.addEventListener("keydown", keys);
+  const draw = () => {
+    const c = cards[i], last = i === cards.length - 1;
+    box.innerHTML = `<div class="tuto-card">
+      <div class="tuto-top"><span class="mute">${i + 1} / ${cards.length}</span><button class="tuto-skip" data-skip>Ignorer</button></div>
+      <div class="tuto-pic">${c.logo ? `<img src="icons/logo.png" alt="" class="tuto-logo">` : `<img src="${c.img}" alt="">`}</div>
+      <h2>${esc(c.title)}</h2><p>${c.text}</p>
+      ${c.notif && !api.demo && !pushOn ? `<button class="btn mint" data-tnotif>Activer les notifications</button>` : ""}
+      <div class="tuto-dots" aria-hidden="true">${cards.map((_, k) => `<span class="${k === i ? "on" : ""}"></span>`).join("")}</div>
+      <div class="tuto-nav">${i ? `<button class="btn ghost" data-prev>Précédent</button>` : "<span></span>"}
+        <button class="btn" data-next>${last ? "C'est parti !" : "Suivant"}</button></div></div>`;
+    box.querySelector("[data-skip]").onclick = done;
+    box.querySelector("[data-prev]")?.addEventListener("click", () => { i--; draw(); });
+    box.querySelector("[data-next]").onclick = () => { if (last) done(); else { i++; draw(); } };
+    box.querySelector("[data-tnotif]")?.addEventListener("click", async () => { await enablePush(); draw(); });
+    box.querySelector("[data-next]").focus({ preventScroll: true });
+  };
+  // Balayer l'écran pour changer de carte
+  let x0 = null;
+  box.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+  box.addEventListener("touchend", (e) => {
+    if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (dx < -60 && i < cards.length - 1) { i++; draw(); } else if (dx > 60 && i > 0) { i--; draw(); }
+  });
+  draw();
+}
+
 /* ---------------- Paramètres ---------------- */
 const THEMES = [["auto", "Auto"], ["light", "Clair"], ["dark", "Sombre"]];
 function getTheme() { try { return localStorage.getItem("bubble-theme") || "auto"; } catch { return "auto"; } }
@@ -369,6 +411,7 @@ function settingsSheet() {
       <div class="seg" role="group" aria-label="Apparence">${THEMES.map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${k === t}">${l}</button>`).join("")}</div>
       <p class="mute">Auto suit le thème de ton téléphone (clair le jour, sombre le soir si tu l'as réglé ainsi).</p></div>
     <div class="group"><h3>Notifications</h3>${notif}</div>
+    <div class="group"><h3>Aide</h3><p class="mute">Revoir la prise en main de l'appli, carte par carte.</p><button class="btn ghost small" data-tuto>Tutoriel</button></div>
     <button class="btn logout" data-logout>Déconnexion</button></div>`, (p) => {
     p.querySelectorAll("[data-theme-set]").forEach((b) => (b.onclick = () => {
       setTheme(b.dataset.themeSet);
@@ -376,6 +419,7 @@ function settingsSheet() {
     }));
     p.querySelector("[data-pushon]")?.addEventListener("click", async () => { closeSheet(); await enablePush(); settingsSheet(); });
     p.querySelector("[data-pushoff]")?.addEventListener("click", async () => { await pushOff(); pushOn = false; pushCut.set(true); closeSheet(); toast("Notifications coupées sur ce téléphone"); render(); });
+    p.querySelector("[data-tuto]").onclick = () => { closeSheet(); openTuto(false); };
     p.querySelector("[data-logout]").onclick = async () => { await pushOff(); await api.logout(); location.hash = ""; location.reload(); };
   });
 }
@@ -993,7 +1037,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.17"; // garder identique à version.json
+const APP_VERSION = "2026-12-06.18"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

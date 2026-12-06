@@ -458,3 +458,12 @@ revoke execute on function public.push_on_recipients(), public.push_on_row() fro
 
 -- Le destinataire peut retirer un message de sa boîte (l'envoyeur garde ses statistiques).
 alter table public.message_recipients add column if not exists masque boolean not null default false;
+
+-- Tutoriel de prise en main : montré une seule fois par compte.
+alter table public.profiles add column if not exists tuto_vu boolean not null default false;
+create or replace function public.tuto_vu() returns void
+language sql security definer set search_path = public as $$
+  update profiles set tuto_vu = true where id = auth.uid();
+$$;
+revoke execute on function public.tuto_vu() from public, anon;
+grant execute on function public.tuto_vu() to authenticated;
