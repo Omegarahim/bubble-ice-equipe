@@ -44,6 +44,15 @@ function closeSheet() { $sheet.hidden = true; $sheet.innerHTML = ""; }
 $sheet.addEventListener("click", (e) => { if (e.target === $sheet || e.target.closest("[data-close]")) closeSheet(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$sheet.hidden) closeSheet(); });
 const formData = (f) => Object.fromEntries(new FormData(f).entries());
+// Anti double envoi : un deuxième appui rapide sur « Envoyer » (ou tout autre bouton de formulaire) est ignoré.
+document.addEventListener("submit", (e) => {
+  const f = e.target;
+  if (f.dataset.busy) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  f.dataset.busy = "1";
+  const btns = [...f.querySelectorAll("button:not([type=button])")];
+  btns.forEach((b) => (b.disabled = true));
+  setTimeout(() => { delete f.dataset.busy; btns.forEach((b) => (b.disabled = false)); }, 2000);
+}, true);
 
 const ICON = {
   accueil: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
@@ -1062,7 +1071,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.19"; // garder identique à version.json
+const APP_VERSION = "2026-12-06.20"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
