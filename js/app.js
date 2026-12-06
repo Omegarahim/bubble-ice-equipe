@@ -8,7 +8,7 @@ const $app = document.getElementById("app");
 const $sheet = document.getElementById("sheet");
 const $toast = document.getElementById("toast");
 
-let api, me, sites = [], people = [], siteFilter = null, unread = 0, pending = 0, view = "accueil";
+let api, me, sites = [], people = [], directory = [], siteFilter = null, unread = 0, pending = 0, view = "accueil";
 const state = { extra: {}, week: mondayOf(new Date()), tsDate: today(), tsMode: "jour", month: today().slice(0, 7), msgTab: "envoyer", dmTab: "traiter" };
 
 const ROLE = { patron: "Patron", responsable: "Responsable", employe: "Employé·e" };
@@ -22,7 +22,7 @@ const SLOTS = [["11:00", "17:00"], ["14:00", "20:00"], ["17:00", "23:00"], ["12:
 const isMgr = () => me && me.role !== "employe";
 const curSite = () => (me.role === "patron" ? siteFilter : me.site_id);
 const siteName = (id) => (sites.find((s) => s.id === id)?.nom || "").replace("Bubble Ice ", "") || "—";
-const person = (id) => people.find((p) => p.id === id) || (me.id === id ? me : null);
+const person = (id) => people.find((p) => p.id === id) || directory.find((p) => p.id === id) || (me.id === id ? me : null);
 const pname = (id) => { const p = person(id); return p ? `${p.prenom}${p.nom ? " " + p.nom : ""}` : "—"; };
 const tag = ([t, c]) => `<span class="tag ${c}">${esc(t)}</span>`;
 
@@ -71,7 +71,7 @@ async function boot() {
 
 async function start() {
   sites = await api.sites();
-  if (isMgr()) people = await api.people(null);
+  if (isMgr()) [people, directory] = await Promise.all([api.people(null), api.directory()]);
   api.onNotify(async () => { await refreshBadges(); toast("Nouveau message"); if (view === "messages") render(); });
   renderShell();
   window.addEventListener("hashchange", route);
@@ -465,7 +465,11 @@ async function viewPlanning(main) {
   }
 
   const site = curSite();
+  directory = await api.directory();
   const sh = await api.shifts(null, from, to); // toutes les boutiques gérées : pour voir qui travaille ailleurs
+  // Renforts venus d'une boutique qu'on ne gère pas : on récupère seulement leurs horaires déjà prévus.
+  const outsiders = [...new Set([...Object.values(state.extra).flat(), ...sh.map((x) => x.user_id)])].filter((id) => !people.some((p) => p.id === id));
+  if (outsiders.length) for (const x of await api.busy(outsiders, from, to)) if (!sh.some((y) => y.id === x.id)) sh.push({ ...x, readonly: true });
   const list = site ? [site] : sites.map((s) => s.id);
   const order = { patron: 0, responsable: 1, employe: 2 };
   // Lignes d'une boutique : son équipe, le patron (il peut travailler partout),
@@ -477,7 +481,8 @@ async function viewPlanning(main) {
     return [...ids].map(person).filter(Boolean)
       .sort((a, b) => (a.site_id === sid ? 0 : 1) - (b.site_id === sid ? 0 : 1) || order[a.role] - order[b.role] || a.prenom.localeCompare(b.prenom));
   };
-  const others = (sid) => people.filter((p) => p.actif && !rowsFor(sid).some((r) => r.id === p.id));
+  const others = (sid) => [...people.filter((p) => p.actif && (me.role === "patron" || p.role === "employe")), ...directory.filter((d) => !people.some((p) => p.id === d.id))]
+    .filter((p) => !rowsFor(sid).some((r) => r.id === p.id));
   main.innerHTML = `${head}<p class="mute">Touchez une case pour ajouter ou modifier un créneau. Chaque employé ne voit que le sien.</p>
     ${list.map((sid) => { const ppl = rowsFor(sid);
       return `<section class="list"><div class="row between"><h2>${esc(siteName(sid))}</h2><div class="row">
@@ -529,7 +534,7 @@ function shiftSheet(uid, d, sid, list, editId = null) {
   const cur = list.find((x) => x.id === editId);
   openSheet(`<div class="row between"><h2>${esc(p.prenom)} · ${esc(shortDate(d))}</h2><button class="btn ghost small" data-close>Fermer</button></div>
     ${list.length ? `<div class="list">${list.map((x) => `<div class="shift"><span><b>${hm(x.debut)}–${hm(x.fin)}</b> ${esc(siteName(x.site_id))}${x.poste ? ` · <span class="mute">${esc(x.poste)}</span>` : ""}</span>
-      <span class="row"><button type="button" class="btn ghost small" data-edit="${x.id}">Modifier</button><button type="button" class="btn danger small" data-del="${x.id}">Retirer</button></span></div>`).join("")}</div>` : ""}
+      ${x.readonly || (me.role !== "patron" && x.site_id !== me.site_id) ? `<span class="mute">géré par ${esc(siteName(x.site_id))}</span>` : `<span class="row"><button type="button" class="btn ghost small" data-edit="${x.id}">Modifier</button><button type="button" class="btn danger small" data-del="${x.id}">Retirer</button></span>`}</div>`).join("")}</div>` : ""}
     <h3>${cur ? `Modifier le créneau de ${hm(cur.debut)}` : list.length ? "Ajouter un autre créneau" : "Nouveau créneau"}</h3>
     <form id="sf" class="list">
       <label class="f">Boutique<select name="site_id">${sites.filter((x) => isMgr() && (me.role === "patron" || x.id === me.site_id)).map((x) => `<option value="${x.id}" ${x.id === (cur?.site_id || sid) ? "selected" : ""}>${esc(siteName(x.id))}</option>`).join("")}</select></label>

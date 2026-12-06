@@ -48,6 +48,8 @@ class SupabaseApi {
     return ok(await q);
   }
 
+  async directory() { return ok(await this.sb.rpc("staff_directory")); }
+  async busy(ids, from, to) { return ok(await this.sb.rpc("busy_slots", { p_users: ids, p_from: from, p_to: to })); }
   async myTimesheet(date) { return ok(await this.sb.from("timesheets").select("*").eq("user_id", this.me.id).eq("work_date", date).maybeSingle()); }
   async myTimesheets(from, to) {
     return ok(await this.sb.from("timesheets").select("*").eq("user_id", this.me.id).gte("work_date", from).lte("work_date", to));

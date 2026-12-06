@@ -308,3 +308,37 @@ exception when others then null; end $$;
 revoke execute on function public.send_message, public.decide_absence, public.answer_request from public, anon;
 revoke execute on function public.my_role(), public.my_site(), public.manages_site(text), public.manages_user(uuid) from public, anon;
 grant execute on function public.my_role(), public.my_site(), public.manages_site(text), public.manages_user(uuid) to authenticated;
+
+-- =====================================================================
+-- Renforts : un responsable peut mettre au planning de SA boutique un employé d'une autre boutique
+-- =====================================================================
+create or replace function public.is_active_employee(u uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles where id = u and actif and role = 'employe')
+$$;
+revoke execute on function public.is_active_employee(uuid) from public, anon;
+grant execute on function public.is_active_employee(uuid) to authenticated;
+
+alter policy sh_write on public.shifts
+  using (public.manages_site(site_id))
+  with check (public.manages_site(site_id) and (public.manages_user(user_id) or public.is_active_employee(user_id)));
+
+alter policy ts_read on public.timesheets
+  using (user_id = auth.uid() or public.manages_site(site_id)
+         or exists (select 1 from shifts s where s.user_id = timesheets.user_id and s.work_date = timesheets.work_date and public.manages_site(s.site_id)));
+
+create or replace function public.staff_directory()
+returns table (id uuid, prenom text, nom text, site_id text, role text, actif boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.prenom, p.nom, p.site_id, p.role, p.actif from profiles p
+  where p.actif and p.role = 'employe' and public.my_role() in ('patron','responsable')
+$$;
+create or replace function public.busy_slots(p_users uuid[], p_from date, p_to date)
+returns table (id uuid, user_id uuid, site_id text, work_date date, debut time, fin time)
+language sql stable security definer set search_path = public as $$
+  select s.id, s.user_id, s.site_id, s.work_date, s.debut, s.fin from shifts s
+  where s.user_id = any(p_users) and s.work_date between p_from and p_to
+    and public.my_role() in ('patron','responsable')
+$$;
+revoke execute on function public.staff_directory(), public.busy_slots(uuid[], date, date) from public, anon;
+grant execute on function public.staff_directory(), public.busy_slots(uuid[], date, date) to authenticated;

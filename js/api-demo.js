@@ -100,11 +100,19 @@ export class DemoApi {
     return this.db.people.filter((p) => (p.id === this.me.id || this.manages(p.site_id)) && (!site || p.site_id === site)).map((p) => this.clean(p));
   }
 
+  async directory() { return this.me.role === "employe" ? [] : this.db.people.filter((p) => p.actif && p.role === "employe").map((p) => this.clean(p)); }
+  async busy(ids, from, to) {
+    this.guard(this.me.role !== "employe");
+    return this.db.shifts.filter((s) => ids.includes(s.user_id) && s.work_date >= from && s.work_date <= to).map(({ id, user_id, site_id, work_date, debut, fin }) => ({ id, user_id, site_id, work_date, debut, fin }));
+  }
+  isEmployee(id) { const p = this.db.people.find((x) => x.id === id); return !!p && p.actif && p.role === "employe"; }
+
   // Feuilles d'heures
   async myTimesheet(date) { return this.db.timesheets.find((t) => t.user_id === this.me.id && t.work_date === date) || null; }
   async myTimesheets(from, to) { return this.db.timesheets.filter((t) => t.user_id === this.me.id && t.work_date >= from && t.work_date <= to); }
   async timesheets(site, from, to = from) {
-    return this.db.timesheets.filter((t) => this.manages(t.site_id) && (!site || t.site_id === site) && t.work_date >= from && t.work_date <= to);
+    const lent = (t) => this.db.shifts.some((s) => s.user_id === t.user_id && s.work_date === t.work_date && this.manages(s.site_id));
+    return this.db.timesheets.filter((t) => (this.manages(t.site_id) || lent(t)) && (!site || t.site_id === site) && t.work_date >= from && t.work_date <= to);
   }
   async saveTimesheet(row) {
     const ex = this.db.timesheets.find((t) => t.user_id === row.user_id && t.work_date === row.work_date);
@@ -119,7 +127,7 @@ export class DemoApi {
   async myShifts(from, to) { return this.db.shifts.filter((s) => s.user_id === this.me.id && s.work_date >= from && s.work_date <= to); }
   async shifts(site, from, to) { return this.db.shifts.filter((s) => this.manages(s.site_id) && (!site || s.site_id === site) && s.work_date >= from && s.work_date <= to); }
   async saveShift(row) {
-    this.guard(this.managesUser(row.user_id) && this.manages(row.site_id));
+    this.guard(this.manages(row.site_id) && (this.managesUser(row.user_id) || this.isEmployee(row.user_id)));
     const ex = row.id && this.db.shifts.find((s) => s.id === row.id);
     if (ex) Object.assign(ex, row); else this.db.shifts.push({ ...row, id: uid() });
     this.save();
