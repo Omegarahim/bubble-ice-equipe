@@ -125,6 +125,7 @@ async function refreshBadges() {
 async function render() {
   const main = document.getElementById("main");
   if (!main) return;
+  typing = false;
   main.onclick = null; main.onchange = null; main.oninput = null;
   try {
     await VIEWS[view](main);
@@ -864,8 +865,16 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.8"; // garder identique à version.json
-let swReg = null;
+const APP_VERSION = "2026-12-06.9"; // garder identique à version.json
+let swReg = null, pendingVersion = null;
+// Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
+let typing = false;
+document.addEventListener("input", () => { typing = true; }, true);
+const busy = () => !$sheet.hidden || typing || !!document.activeElement?.closest?.("input,textarea,select");
+async function applyUpdate() {
+  try { await swReg?.update(); const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); } catch {}
+  location.reload();
+}
 async function onlineVersion() {
   try { const r = await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" }); return r.ok ? (await r.json()).version : null; } catch { return null; }
 }
@@ -874,12 +883,23 @@ async function checkUpdate() {
   if (!v || v === APP_VERSION) return;
   let tried = null; try { tried = sessionStorage.getItem("bubble-reload"); } catch {}
   if (tried === v) return; // une seule tentative par version, pour ne jamais boucler
+  pendingVersion = v;
+  // Jamais pendant une saisie : on attend qu'elle soit enregistrée ou fermée, et on propose le bouton.
+  if (busy()) return showUpdateBar();
   try { sessionStorage.setItem("bubble-reload", v); } catch {}
-  {
-    try { await swReg?.update(); const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); } catch {}
-    location.reload();
-  }
+  applyUpdate();
 }
+function showUpdateBar() {
+  if (document.getElementById("updbar")) return;
+  document.body.insertAdjacentHTML("beforeend", `<div id="updbar" role="status" style="position:fixed;left:12px;right:12px;bottom:calc(84px + var(--safe-b));z-index:25;
+    background:var(--navy);color:#fff;border-radius:16px;padding:10px 12px;display:flex;gap:10px;align-items:center;justify-content:space-between;box-shadow:0 10px 30px #0006">
+    <span>Nouvelle version disponible. Elle s'installera après ta saisie.</span><button class="btn small" id="updnow">Mettre à jour</button></div>`);
+  document.getElementById("updnow").onclick = () => { if (busy() && !confirmLoss()) return; applyUpdate(); };
+}
+// Si une saisie est en cours, le bouton demande d'abord de l'enregistrer.
+function confirmLoss() { toast("Enregistre ou ferme ta saisie d'abord"); return false; }
+// Dès que la saisie est terminée (formulaire fermé ou page rechargée), la mise à jour en attente s'installe.
+setInterval(() => { if (pendingVersion && !busy()) { try { sessionStorage.setItem("bubble-reload", pendingVersion); } catch {} applyUpdate(); } }, 3000);
 if ("serviceWorker" in navigator) {
   try {
     if (window.top === window) navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => (swReg = r)).catch(() => {});
