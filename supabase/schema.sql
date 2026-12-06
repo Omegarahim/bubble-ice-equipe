@@ -455,3 +455,6 @@ create trigger push_requests_ins after insert on public.requests for each row ex
 drop trigger if exists push_absences_ins on public.absences;
 create trigger push_absences_ins after insert on public.absences for each row execute function public.push_on_row('absence');
 revoke execute on function public.push_on_recipients(), public.push_on_row() from public, anon, authenticated;
+
+-- Le destinataire peut retirer un message de sa boîte (l'envoyeur garde ses statistiques).
+alter table public.message_recipients add column if not exists masque boolean not null default false;

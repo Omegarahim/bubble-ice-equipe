@@ -90,12 +90,15 @@ class SupabaseApi {
   async deleteShift(id) { ok(await this.sb.from("shifts").delete().eq("id", id)); }
 
   async inbox() {
-    const rows = ok(await this.sb.from("message_recipients").select("read_at, reponse, messages(*)").eq("user_id", this.me.id));
+    const rows = ok(await this.sb.from("message_recipients").select("read_at, reponse, messages(*)").eq("user_id", this.me.id).eq("masque", false));
     return rows.filter((r) => r.messages).map((r) => ({ ...r.messages, read_at: r.read_at, reponse: r.reponse }))
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
   }
   async markRead(id) {
     ok(await this.sb.from("message_recipients").update({ read_at: new Date().toISOString() }).eq("message_id", id).eq("user_id", this.me.id).is("read_at", null));
+  }
+  async hideMessage(id) {
+    ok(await this.sb.from("message_recipients").update({ masque: true, read_at: new Date().toISOString() }).eq("message_id", id).eq("user_id", this.me.id));
   }
   async answerDispo(id, rep) {
     ok(await this.sb.from("message_recipients").update({ reponse: rep, read_at: new Date().toISOString() }).eq("message_id", id).eq("user_id", this.me.id));

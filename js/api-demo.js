@@ -139,12 +139,13 @@ export class DemoApi {
 
   // Messages
   async inbox() {
-    return this.db.recipients.filter((r) => r.user_id === this.me.id)
+    return this.db.recipients.filter((r) => r.user_id === this.me.id && !r.masque)
       .map((r) => ({ ...this.db.messages.find((m) => m.id === r.message_id), read_at: r.read_at, reponse: r.reponse }))
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
   }
   rec(id) { return this.db.recipients.find((r) => r.message_id === id && r.user_id === this.me.id); }
   async markRead(id) { const r = this.rec(id); if (r && !r.read_at) { r.read_at = new Date().toISOString(); this.save(); } }
+  async hideMessage(id) { const r = this.rec(id); if (r) { r.masque = true; r.read_at ||= new Date().toISOString(); this.save(); } }
   async answerDispo(id, rep) { const r = this.rec(id); r.reponse = rep; r.read_at ||= new Date().toISOString(); this.save(); }
   async sent() {
     const mine = this.db.messages.filter((m) => m.sender_id === this.me.id || this.me.role === "patron");

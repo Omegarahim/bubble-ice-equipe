@@ -697,9 +697,13 @@ function msgItem(m) {
       : `<div class="row"><button class="btn small" data-act="dispo" data-id="${m.id}" data-r="oui">Oui, je suis dispo</button><button class="btn ghost small" data-act="dispo" data-id="${m.id}" data-r="non">Non</button></div>`) : "";
   return `<article class="item${m.read_at ? "" : " unread"}"><div class="row between"><h3>${esc(m.titre)}</h3>${tag([kind, m.kind === "dispo" ? "wait" : "info"])}</div>
     ${m.corps ? `<p class="pre">${esc(m.corps)}</p>` : ""}${dispo}
-    <p class="meta">${m.sender_nom ? "De " + esc(m.sender_nom) + " · " : ""}${esc(ago(m.created_at))}</p></article>`;
+    <div class="row between"><p class="meta">${m.sender_nom ? "De " + esc(m.sender_nom) + " · " : ""}${esc(ago(m.created_at))}</p>
+    ${m.kind === "dispo" && !m.reponse ? "" : `<button class="btn ghost small" data-act="hidemsg" data-id="${m.id}">Supprimer</button>`}</div></article>`;
 }
-const dispoActions = () => ({ dispo: async (b) => { await run(() => api.answerDispo(b.dataset.id, b.dataset.r), "Réponse envoyée"); render(); } });
+const dispoActions = () => ({
+  dispo: async (b) => { await run(() => api.answerDispo(b.dataset.id, b.dataset.r), "Réponse envoyée"); render(); },
+  hidemsg: async (b) => { await run(() => api.hideMessage(b.dataset.id), "Message supprimé"); render(); refreshBadges(); },
+});
 
 async function viewMessages(main) {
   const tab = isMgr() ? state.msgTab : "recus";
@@ -933,7 +937,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.14"; // garder identique à version.json
+const APP_VERSION = "2026-12-06.15"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
