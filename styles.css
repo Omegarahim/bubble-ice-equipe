@@ -44,7 +44,7 @@ a{color:var(--brand-deep)}
 /* ---------- Connexion ---------- */
 .login{min-height:100dvh;display:grid;grid-template-columns:minmax(0,1fr);align-content:center;gap:24px;
   padding:calc(24px + var(--safe-t)) max(5vw,18px) calc(24px + var(--safe-b));background:var(--brand);color:#fff}
-.login .cup{width:min(210px,46vw);margin:0 auto;display:block}
+.login .cup{width:min(220px,52vw);height:auto;margin:0 auto;display:block;filter:drop-shadow(0 12px 28px #0006)}
 .login h1{text-align:center;color:#fff}
 .login .sub{text-align:center;opacity:.9;margin-top:-14px}
 .login form{background:var(--card);color:var(--ink);border-radius:22px;padding:22px;display:grid;gap:14px;max-width:420px;width:100%;margin:0 auto;box-shadow:0 18px 40px #6d0b2c40}
@@ -58,7 +58,7 @@ a{color:var(--brand-deep)}
 .top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);
   padding:calc(10px + var(--safe-t)) max(4vw,16px) 10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:10px;font-family:"Baloo 2";font-weight:800;font-size:20px;margin-right:auto}
-.brand svg{width:30px;height:30px}
+.brand svg,.brand img{width:34px;height:34px}
 .who{font-size:14px;color:var(--mute);text-align:right;line-height:1.25}
 .who b{color:var(--ink);display:block}
 main{padding:20px max(4vw,16px) calc(110px + var(--safe-b));max-width:980px;width:100%;margin:0 auto;display:grid;gap:18px;align-content:start}

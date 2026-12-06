@@ -1,16 +1,32 @@
 {
-  "name": "Bubble Ice Équipe",
+  "name": "Bubble Ice",
   "short_name": "Bubble Ice",
   "description": "Heures, planning, messages et demandes de l'équipe Bubble Ice.",
   "lang": "fr",
   "start_url": "./#accueil",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#e2336b",
+  "background_color": "#000000",
   "theme_color": "#e2336b",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-  ]
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "id": "./"
 }

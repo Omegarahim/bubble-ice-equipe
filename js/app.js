@@ -53,11 +53,7 @@ const ICON = {
   equipe: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.4 0 4 1.5 4.6 4"/>',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
-const CUP = `<svg viewBox="0 0 120 150" aria-hidden="true"><path d="M70 2l-8 40" stroke="#2b1a14" stroke-width="7" stroke-linecap="round"/>
-  <path d="M18 40h84l-10 98a10 10 0 0 1-10 9H38a10 10 0 0 1-10-9z" fill="#ffd9e5"/><path d="M22 70h76l-6 68a10 10 0 0 1-10 9H38a10 10 0 0 1-10-9z" fill="#fff"/>
-  <rect x="12" y="32" width="96" height="14" rx="7" fill="#fff"/><g fill="#2b1a14"><circle cx="42" cy="126" r="7"/><circle cx="58" cy="132" r="7"/><circle cx="75" cy="125" r="7"/><circle cx="50" cy="112" r="6"/><circle cx="68" cy="111" r="6"/><circle cx="84" cy="135" r="6"/></g>
-  <circle cx="42" cy="124" r="2" fill="#fff" opacity=".5"/><circle cx="58" cy="130" r="2" fill="#fff" opacity=".5"/></svg>`;
-const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#e2336b"/><path d="M9 12h14l-1.6 11a2 2 0 0 1-2 1.7h-6.8a2 2 0 0 1-2-1.7z" fill="#fff"/><g fill="#2b1a14"><circle cx="13.5" cy="21" r="1.6"/><circle cx="17" cy="22" r="1.6"/><circle cx="19" cy="19" r="1.4"/></g><path d="M18 5l-1.5 7" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>`;
+const LOGO = `<img src="icons/logo.png" alt="" width="34" height="34" style="border-radius:50%">`;
 
 /* ---------------- Démarrage ---------------- */
 async function boot() {
@@ -148,7 +144,7 @@ function actions(main, map) {
 /* ---------------- Connexion ---------------- */
 function renderLogin() {
   $app.innerHTML = `<section class="login">
-    ${CUP.replace("<svg", '<svg class="cup"')}
+    <img class="cup" src="icons/logo.png" alt="Logo Bubble Ice">
     <h1>Bubble Ice</h1>
     <p class="sub">Espace équipe · Roubaix · Lille · Lens</p>
     <form id="lf" autocomplete="on">
