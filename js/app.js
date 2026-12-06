@@ -1,4 +1,4 @@
-import { ymd, parseYmd, addDays, today, mondayOf, nowHM, hm, workedMinutes, pauseMinutes, presenceMinutes, shiftMinutes, dur, esc,
+import { ymd, parseYmd, addDays, today, mondayOf, nowHM, hm, workedMinutes, pauseMinutes, presenceMinutes, coupureMinutes, services, shiftMinutes, dur, esc,
   longDate, shortDate, numDate, ago } from "./util.js";
 import { DemoApi } from "./api-demo.js";
 import { createSupabaseApi } from "./api-supabase.js";
@@ -247,19 +247,22 @@ function punchCard(ts, site) {
   let body;
   if (ts?.valide) body = `<p>Feuille validée par ton responsable · ${dur(workedMinutes(ts))}</p>`;
   else if (!ts?.arrivee) body = `<button class="btn" data-act="in">Je commence mon service</button>`;
-  else if (ts.depart) body = `<p>Terminé : <b>${dur(workedMinutes(ts))}</b> travaillées. <a href="#heures">Ajouter plats et boissons</a></p>`;
+  else if (ts.depart) body = `<p>Terminé à ${hm(ts.depart)} : <b>${dur(workedMinutes(ts))}</b> travaillées. <a href="#heures">Ajouter plats et boissons</a></p>
+    <button class="btn ghost" data-act="again">Je reprends un autre service</button>`;
   else if (open) body = `<p>En pause depuis ${hm(open.debut)}</p><button class="btn" data-act="pauseEnd">Fin de pause</button>`;
-  else body = `<p>Arrivé·e à ${hm(ts.arrivee)}</p><div class="row"><button class="btn ghost" data-act="pause">Début de pause</button><button class="btn" data-act="out">Je termine</button></div>`;
+  else body = `<p>En service depuis ${services(ts).slice(-1)[0]?.[0] || hm(ts.arrivee)}</p><div class="row"><button class="btn ghost" data-act="pause">Début de pause</button><button class="btn" data-act="out">Je termine</button></div>`;
   return `<section class="card"><div class="row between"><h3>Pointage du jour · ${esc(siteName(site))}</h3><a href="#heures">Ma feuille</a></div>${body}</section>`;
 }
 function punchActions(ts, d, site) {
-  const base = () => ts || { user_id: me.id, site_id: site, work_date: d, arrivee: null, depart: null, pauses: [], aliments: [], plats: 0, boissons: 0, note: "" };
+  const base = () => ts || { user_id: me.id, site_id: site, work_date: d, arrivee: null, depart: null, pauses: [], coupures: [], aliments: [], plats: 0, boissons: 0, note: "" };
   const save = async (patch, msg) => { await run(() => api.saveTimesheet({ ...base(), ...patch }), msg); render(); };
   return {
     in: () => save({ arrivee: nowHM() }, "Arrivée enregistrée"),
     pause: () => save({ pauses: [...(ts.pauses || []), { debut: nowHM(), fin: "" }] }, "Bonne pause"),
     pauseEnd: () => save({ pauses: ts.pauses.map((p) => (p.fin ? p : { ...p, fin: nowHM() })) }, "Pause terminée"),
     out: () => save({ depart: nowHM() }, "Départ enregistré"),
+    // Deuxième service le même jour : le trou entre les deux devient une coupure (ni travail, ni pause).
+    again: () => save({ coupures: [...(ts.coupures || []), { debut: hm(ts.depart), fin: nowHM() }], depart: null }, "Nouveau service commencé"),
   };
 }
 function installHint() {
@@ -310,7 +313,7 @@ async function accueilManager(main) {
 /* ---------------- Heures ---------------- */
 const meals = (t) => `Plat : ${t?.plats || 0} / Boissons : ${t?.boissons || 0}`;
 function tsForm(ts, who) {
-  const t = ts || { arrivee: "", depart: "", pauses: [], plats: 0, boissons: 0, note: "" };
+  const t = ts || { arrivee: "", depart: "", pauses: [], coupures: [], plats: 0, boissons: 0, note: "" };
   const lock = t.valide && !isMgr();
   const dis = lock ? "disabled" : "";
   const step = (name, label) => `<label class="f">${label}<span class="timefield">
@@ -320,11 +323,14 @@ function tsForm(ts, who) {
   return `<form id="tsf" class="list">
     ${t.valide ? `<p>${tag(["Validée", "ok"])} ${lock ? '<span class="mute">Pour corriger, demande à ton responsable.</span>' : ""}</p>` : ""}
     <div class="grid2">
-      <label class="f">Arrivée<span class="timefield"><input type="time" name="arrivee" value="${hm(t.arrivee)}" ${dis}><button type="button" class="btn ghost small" data-now="arrivee" ${dis}>Maintenant</button></span></label>
-      <label class="f">Départ<span class="timefield"><input type="time" name="depart" value="${hm(t.depart)}" ${dis}><button type="button" class="btn ghost small" data-now="depart" ${dis}>Maintenant</button></span></label>
+      <label class="f">Arrivée (début du 1er service)<span class="timefield"><input type="time" name="arrivee" value="${hm(t.arrivee)}" ${dis}><button type="button" class="btn ghost small" data-now="arrivee" ${dis}>Maintenant</button></span></label>
+      <label class="f">Départ (fin du dernier service)<span class="timefield"><input type="time" name="depart" value="${hm(t.depart)}" ${dis}><button type="button" class="btn ghost small" data-now="depart" ${dis}>Maintenant</button></span></label>
     </div>
     <div class="f"><b>Pauses</b><div id="pauses" class="list">${(t.pauses || []).map((p, i) => pauseRow(p, i, dis)).join("")}</div>
       ${lock ? "" : `<button type="button" class="chip add" data-addpause>+ Ajouter une pause</button>`}</div>
+    <div class="f"><b>Coupure entre deux services</b><span class="mute">Ex. fini à 16h, revenu à 20h : ce temps ne compte ni en travail ni en pause.</span>
+      <div id="coupures" class="list">${(t.coupures || []).map((p) => pauseRow(p, 0, dis, "coupure")).join("")}</div>
+      ${lock ? "" : `<button type="button" class="chip add" data-addcoupure>+ Ajouter une coupure</button>`}</div>
     <div class="f"><b>Repas consommé</b><div class="grid2">${step("plats", "Plats")}${step("boissons", "Boissons")}</div></div>
     <label class="f">Remarque<textarea name="note" ${dis} placeholder="Facultatif">${esc(t.note)}</textarea></label>
     <p id="total">${totalsLine(t)}</p>
@@ -332,14 +338,15 @@ function tsForm(ts, who) {
   </form>`;
 }
 const totalsLine = (t) => `Sur place : <b>${dur(presenceMinutes(t))}</b> · Travail : <b>${dur(workedMinutes(t))}</b> · Pause : <b>${dur(pauseMinutes(t.pauses))}</b>`;
-const pauseRow = (p, i, dis = "") => `<div class="timefield" data-pause><input type="time" aria-label="Début de pause" value="${hm(p.debut)}" ${dis}><input type="time" aria-label="Fin de pause" value="${hm(p.fin)}" ${dis}>${dis ? "" : `<button type="button" class="btn ghost small" data-delpause aria-label="Supprimer la pause">✕</button>`}</div>`;
+const pauseRow = (p, i, dis = "", kind = "pause") => `<div class="timefield" data-${kind}><input type="time" aria-label="Début" value="${hm(p.debut)}" ${dis}><input type="time" aria-label="Fin" value="${hm(p.fin)}" ${dis}>${dis ? "" : `<button type="button" class="btn ghost small" data-delrow aria-label="Supprimer">✕</button>`}</div>`;
 
+const rowsOf = (f, kind) => [...f.querySelectorAll(`[data-${kind}]`)].map((r) => { const [a, b] = r.querySelectorAll("input"); return { debut: a.value, fin: b.value }; }).filter((p) => p.debut);
 function readTsForm(f) {
   const d = formData(f);
   return {
     arrivee: d.arrivee || null, depart: d.depart || null, note: d.note || "",
     plats: Math.max(0, parseInt(d.plats, 10) || 0), boissons: Math.max(0, parseInt(d.boissons, 10) || 0),
-    pauses: [...f.querySelectorAll("[data-pause]")].map((r) => { const [a, b] = r.querySelectorAll("input"); return { debut: a.value, fin: b.value }; }).filter((p) => p.debut),
+    pauses: rowsOf(f, "pause"), coupures: rowsOf(f, "coupure"),
   };
 }
 function bindTsForm(root, base, after) {
@@ -352,7 +359,8 @@ function bindTsForm(root, base, after) {
     if (t.dataset.now) { f.elements[t.dataset.now].value = nowHM(); total(); }
     else if (t.dataset.step) { const i = f.elements[t.dataset.step]; i.value = Math.max(0, (parseInt(i.value, 10) || 0) + +t.dataset.n); }
     else if (t.hasAttribute("data-addpause")) { f.querySelector("#pauses").insertAdjacentHTML("beforeend", pauseRow({ debut: nowHM(), fin: "" })); total(); }
-    else if (t.hasAttribute("data-delpause")) { t.closest("[data-pause]").remove(); total(); }
+    else if (t.hasAttribute("data-addcoupure")) { f.querySelector("#coupures").insertAdjacentHTML("beforeend", pauseRow({ debut: "", fin: "" }, 0, "", "coupure")); total(); }
+    else if (t.hasAttribute("data-delrow")) { t.closest(".timefield").remove(); total(); }
   });
   f.onsubmit = async (e) => {
     e.preventDefault();
@@ -411,7 +419,7 @@ async function viewHeures(main) {
       ${tsForm(ts)}</section>
     <section class="list"><div class="row between"><h2>4 dernières semaines</h2><span class="mute">Cette semaine : <b>${dur(week)}</b></span></div>
       ${hist.length ? `<table class="data stack"><thead><tr><th>Jour</th><th>Boutique</th><th>Arrivée</th><th>Départ</th><th class="num">Sur place</th><th class="num">Travail</th><th class="num">Pause</th><th>Repas</th><th>Statut</th></tr></thead><tbody>
-      ${hist.map((t) => `<tr><td><a href="#heures" data-act="pick" data-d="${t.work_date}" data-s="${t.site_id}">${esc(shortDate(t.work_date))}</a></td><td>${esc(siteName(t.site_id))}</td><td>${hm(t.arrivee)}</td><td>${hm(t.depart)}</td>
+      ${hist.map((t) => `<tr><td><a href="#heures" data-act="pick" data-d="${t.work_date}" data-s="${t.site_id}">${esc(shortDate(t.work_date))}</a></td><td>${esc(siteName(t.site_id))}</td><td>${services(t).map((x) => x[0]).join("<br>")}</td><td>${services(t).map((x) => x[1]).join("<br>")}</td>
         <td class="num">${dur(presenceMinutes(t))}</td><td class="num"><b>${dur(workedMinutes(t))}</b></td><td class="num">${dur(pauseMinutes(t.pauses))}</td><td>${meals(t)}</td>
         <td>${t.valide ? tag(["Validée", "ok"]) : tag(["À valider", "wait"])}</td></tr>`).join("")}
       </tbody></table>` : `<div class="empty">Aucune feuille remplie ces 4 dernières semaines.</div>`}</section>`;
@@ -440,7 +448,7 @@ async function heuresEquipe(main, seg, nav) {
       ${rows.length ? `<table class="data stack"><thead><tr><th>Employé</th><th>Prévu</th><th>Arrivée</th><th>Départ</th><th class="num">Sur place</th><th class="num">Travail</th><th class="num">Pause</th><th>Repas consommé</th><th></th></tr></thead><tbody>
       ${rows.map(({ id, t, all }) => `<tr><td><b>${esc(pname(id))}</b></td>
         <td>${all.length ? all.map((x) => `${hm(x.debut)}–${hm(x.fin)}`).join("<br>") : "—"}</td>
-        <td>${t ? hm(t.arrivee) || "—" : tag(["Non remplie", "wait"])}</td><td>${t ? hm(t.depart) || "—" : ""}</td>
+        <td>${t ? services(t).map((x) => x[0]).join("<br>") || "—" : tag(["Non remplie", "wait"])}</td><td>${t ? services(t).map((x) => x[1] || "…").join("<br>") || "—" : ""}</td>
         <td class="num">${t ? dur(presenceMinutes(t)) : ""}</td><td class="num"><b>${t ? dur(workedMinutes(t)) : ""}</b></td><td class="num">${t ? dur(pauseMinutes(t.pauses)) : ""}</td>
         <td>${t ? meals(t) : ""}${t?.note ? `<br><span class="mute">${esc(t.note)}</span>` : ""}</td>
         <td><div class="row">${t ? (t.valide ? `<button class="btn ghost small" data-act="unval" data-id="${t.id}">Annuler validation</button>` : `<button class="btn mint small" data-act="val" data-id="${t.id}">Valider</button>`) : ""}
@@ -456,7 +464,7 @@ async function heuresEquipe(main, seg, nav) {
     pdf: () => exportPdf(`Feuille d'heures du ${numDate(d)}`, list.map((sid) => ({
       name: sites.find((s) => s.id === sid)?.nom || siteName(sid),
       head: ["Employé", "Prévu", "Arrivée", "Départ", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validée"],
-      rows: sheetFor(sid).map(({ id, t, all }) => [pname(id), all.map((x) => `${hm(x.debut)}-${hm(x.fin)}`).join(" / ") || "-", t ? hm(t.arrivee) || "-" : "non remplie", t ? hm(t.depart) || "-" : "-",
+      rows: sheetFor(sid).map(({ id, t, all }) => [pname(id), all.map((x) => `${hm(x.debut)}-${hm(x.fin)}`).join(" / ") || "-", t ? services(t).map((x) => x[0]).join(" / ") || "-" : "non remplie", t ? services(t).map((x) => x[1] || "...").join(" / ") || "-" : "-",
         t ? dur(presenceMinutes(t)) : "-", t ? dur(workedMinutes(t)) : "-", t ? dur(pauseMinutes(t.pauses)) : "-", t ? t.plats || 0 : "-", t ? t.boissons || 0 : "-", t?.valide ? "oui" : "non"]),
     })).filter((s) => s.rows.length), `heures-${d}.pdf`).catch(() => toast("Export PDF impossible")),
     edit: (b) => {
@@ -865,7 +873,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.9"; // garder identique à version.json
+const APP_VERSION = "2026-12-06.10"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

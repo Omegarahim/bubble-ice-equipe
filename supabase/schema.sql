@@ -363,3 +363,6 @@ alter policy ts_insert on public.timesheets
               or public.manages_site(site_id));
 alter policy ts_read on public.timesheets
   using (user_id = auth.uid() or public.manages_site(site_id));
+
+-- Coupures entre deux services le même jour (ni travail ni pause) : [{"debut":"16:00","fin":"20:00"}]
+alter table public.timesheets add column if not exists coupures jsonb not null default '[]';

@@ -11,8 +11,17 @@ export const hm = (t) => (t ? String(t).slice(0, 5) : "");
 const toMin = (t) => { const [h, m] = hm(t).split(":").map(Number); return h * 60 + m; };
 const span = (a, b) => { if (!a || !b) return 0; let d = toMin(b) - toMin(a); if (d < 0) d += 1440; return d; };
 export const pauseMinutes = (pauses = []) => pauses.reduce((s, p) => s + span(p.debut, p.fin), 0);
-export const workedMinutes = (t) => (t && t.arrivee && t.depart ? Math.max(0, span(t.arrivee, t.depart) - pauseMinutes(t.pauses)) : 0);
-export const presenceMinutes = (t) => (t && t.arrivee && t.depart ? span(t.arrivee, t.depart) : 0);
+// Coupure = temps entre deux services le même jour : ni travail, ni pause.
+export const coupureMinutes = (c = []) => c.reduce((s, p) => s + span(p.debut, p.fin), 0);
+export const presenceMinutes = (t) => (t && t.arrivee && t.depart ? Math.max(0, span(t.arrivee, t.depart) - coupureMinutes(t.coupures)) : 0);
+export const workedMinutes = (t) => Math.max(0, presenceMinutes(t) - (t && t.arrivee && t.depart ? pauseMinutes(t.pauses) : 0));
+// Services de la journée : [[arrivée, départ], ...] en coupant aux coupures.
+export const services = (t) => {
+  if (!t?.arrivee) return [];
+  const c = [...(t.coupures || [])].filter((x) => x.debut).sort((a, b) => toMin(a.debut) - toMin(b.debut));
+  const arr = [hm(t.arrivee), ...c.map((x) => hm(x.fin))], dep = [...c.map((x) => hm(x.debut)), hm(t.depart)];
+  return arr.map((a, i) => [a, dep[i] || ""]);
+};
 export const shiftMinutes = (s) => span(s.debut, s.fin);
 export const dur = (min) => `${Math.floor(min / 60)} h ${pad(min % 60)}`;
 
