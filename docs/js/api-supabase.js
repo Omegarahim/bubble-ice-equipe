@@ -128,4 +128,5 @@ class SupabaseApi {
   async resetPin(id) { return this.fn({ action: "reset_pin", user_id: id }); }
   async setActive(id, actif) { return this.fn({ action: "set_active", user_id: id, actif }); }
   async bootstrap(p) { return this.fn({ action: "bootstrap", ...p }); }
+  async resetPatron(secret) { return this.fn({ action: "reset_patron", secret }); }
 }

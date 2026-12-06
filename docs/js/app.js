@@ -176,16 +176,23 @@ function renderLogin() {
 
 function bootstrapSheet() {
   openSheet(`<h2>Première installation</h2>
-    <p class="mute">Crée le compte du patron. Ça ne marche qu'une fois, avec le code d'installation choisi dans Supabase.</p>
+    <p class="mute">Crée le compte du patron. Avec le code d'installation choisi dans Supabase. Sert aussi à redonner un PIN au patron s'il l'a perdu.</p>
     <form id="bf" class="list">
       <label class="f">Code d'installation<input name="secret" type="password" required></label>
       <label class="f">Prénom du patron<input name="prenom" value="Noufel" required></label>
       <label class="f">Boutique principale<select name="site_id"><option value="roubaix">Roubaix</option><option value="lille">Lille</option><option value="lens">Lens</option></select></label>
-      <button class="btn">Créer le compte patron</button></form>`, (p) => {
-    p.querySelector("#bf").onsubmit = async (e) => {
+      <button class="btn">Créer le compte patron</button>
+      <button type="button" class="btn ghost" id="rp">Le patron a perdu son code ou son PIN</button></form>`, (p) => {
+    const f = p.querySelector("#bf");
+    f.onsubmit = async (e) => {
       e.preventDefault();
-      const r = await run(() => api.bootstrap(formData(e.target)));
+      const r = await run(() => api.bootstrap(formData(f)));
       showCode(r, "Compte patron créé");
+    };
+    p.querySelector("#rp").onclick = async () => {
+      if (!f.secret.value) return toast("Entre d'abord le code d'installation");
+      const r = await run(() => api.resetPatron(f.secret.value));
+      showCode(r, "Nouveau PIN du patron");
     };
   });
 }

@@ -66,6 +66,18 @@ Deno.serve(async (req) => {
     }
 
     // Toutes les autres actions : l'appelant doit être connecté, patron ou responsable.
+    // PIN du patron perdu : un nouveau PIN avec la phrase d'installation.
+    if (body.action === "reset_patron") {
+      if (!BOOT || body.secret !== BOOT) return json({ error: "Code d'installation incorrect" }, 403);
+      const { data: p } = await admin.from("profiles").select("*").eq("role", "patron").order("created_at").limit(1).maybeSingle();
+      if (!p) return json({ error: "Aucun compte patron" }, 404);
+      const pin = digits(6);
+      const { error } = await admin.auth.admin.updateUserById(p.id, { password: pin, ban_duration: "none" });
+      if (error) throw error;
+      await admin.from("profiles").update({ actif: true }).eq("id", p.id);
+      return json({ code: p.code, pin });
+    }
+
     const token = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
     const { data: who } = await admin.auth.getUser(token);
     if (!who?.user) return json({ error: "Non connecté" }, 401);

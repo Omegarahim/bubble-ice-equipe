@@ -26,7 +26,8 @@ Ces règles sont appliquées par la base de données elle-même, pas seulement p
 Chaque personne reçoit un **code** (ex. `LIL-4821`) et un **PIN à 6 chiffres**.
 Le code indique la boutique, donc pas de code restaurant à taper : chacun arrive directement sur son espace.
 Le patron ou le responsable crée les comptes dans l'onglet **Équipe** ; le PIN s'affiche une seule fois.
-PIN oublié : bouton « Nouveau PIN ».
+PIN oublié : bouton « Nouveau PIN » (le patron pour les responsables, le responsable pour ses employés).
+Si c'est **le patron** qui perd son PIN : écran de connexion → « Première installation » → entrer la phrase `BOOTSTRAP_SECRET` → « Le patron a perdu son code ou son PIN ». Si la phrase est oubliée aussi, en choisir une nouvelle dans Supabase (Edge Functions → Secrets).
 
 ## Mise en ligne, étape par étape (environ 30 minutes)
 
