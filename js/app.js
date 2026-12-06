@@ -861,7 +861,32 @@ function addPersonSheet() {
 
 const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning, messages: viewMessages, demandes: viewDemandes, equipe: viewEquipe };
 
-if ("serviceWorker" in navigator) {
-  try { if (window.top === window) navigator.serviceWorker.register("sw.js").catch(() => {}); } catch {}
+/* ---------------- Mise à jour automatique ----------------
+   À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
+   Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
+const APP_VERSION = "2026-12-06.8"; // garder identique à version.json
+let swReg = null;
+async function onlineVersion() {
+  try { const r = await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" }); return r.ok ? (await r.json()).version : null; } catch { return null; }
 }
+async function checkUpdate() {
+  const v = await onlineVersion();
+  if (!v || v === APP_VERSION) return;
+  let tried = null; try { tried = sessionStorage.getItem("bubble-reload"); } catch {}
+  if (tried === v) return; // une seule tentative par version, pour ne jamais boucler
+  try { sessionStorage.setItem("bubble-reload", v); } catch {}
+  {
+    try { await swReg?.update(); const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); } catch {}
+    location.reload();
+  }
+}
+if ("serviceWorker" in navigator) {
+  try {
+    if (window.top === window) navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => (swReg = r)).catch(() => {});
+  } catch {}
+}
+checkUpdate();
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkUpdate(); });
+window.addEventListener("pageshow", (e) => { if (e.persisted) checkUpdate(); });
+setInterval(checkUpdate, 5 * 60 * 1000);
 boot();

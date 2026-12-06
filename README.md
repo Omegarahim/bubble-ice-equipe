@@ -70,3 +70,8 @@ Si c'est **le patron** qui perd son PIN : écran de connexion → « Première i
 - Notifications push sur le téléphone même appli fermée (aujourd'hui : notification dans l'appli quand elle est ouverte, et pastille sur l'onglet Messages).
   Sur iPhone, cela exige que l'appli soit ajoutée à l'écran d'accueil (iOS 16.4 ou plus).
 - Export du planning en PDF à afficher en boutique.
+
+## Mises à jour
+
+À chaque nouvelle version, changer le numéro dans `version.json` et `APP_VERSION` dans `js/app.js` (les deux identiques), ainsi que `CACHE` dans `sw.js`.
+L'appli installée vérifie ce fichier à l'ouverture, au retour au premier plan et toutes les 5 minutes, puis se recharge toute seule.
