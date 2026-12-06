@@ -27,7 +27,7 @@ Chaque personne reçoit un **code** (ex. `LIL-4821`) et un **PIN à 6 chiffres**
 Le code indique la boutique, donc pas de code restaurant à taper : chacun arrive directement sur son espace.
 Le patron ou le responsable crée les comptes dans l'onglet **Équipe** ; le PIN s'affiche une seule fois.
 PIN oublié : bouton « Nouveau PIN » (le patron pour les responsables, le responsable pour ses employés).
-Si c'est **le patron** qui perd son PIN : écran de connexion → « Première installation » → entrer la phrase `BOOTSTRAP_SECRET` → « Le patron a perdu son code ou son PIN ». Si la phrase est oubliée aussi, en choisir une nouvelle dans Supabase (Edge Functions → Secrets).
+Si c'est **le patron** qui perd son PIN : ouvrir https://omegarahim.github.io/bubble-ice-equipe/?installation (bouton caché sinon) → « Première installation » → entrer la phrase `BOOTSTRAP_SECRET` → « Le patron a perdu son code ou son PIN ». Si la phrase est oubliée aussi, en choisir une nouvelle dans Supabase (Edge Functions → Secrets).
 
 ## Mise en ligne, étape par étape (environ 30 minutes)
 
@@ -49,7 +49,7 @@ Si c'est **le patron** qui perd son PIN : écran de connexion → « Première i
 4. Le site est en ligne à `https://<votre-compte>.github.io/<dépôt>/`.
 
 ### 3. Premier lancement
-1. Ouvrir le site, cliquer **Première installation**, entrer la phrase secrète : le compte de Noufel est créé et son code + PIN s'affichent.
+1. Ouvrir le site avec `?installation` à la fin de l'adresse (le bouton est caché sinon), cliquer **Première installation**, entrer la phrase secrète : le compte de Noufel est créé et son code + PIN s'affichent.
 2. Noufel se connecte, va dans **Équipe** et crée les 3 responsables puis les employés.
 3. Toujours dans **Équipe**, renseigner l'adresse mail qui reçoit les arrêts maladie de chaque boutique.
 4. Chaque employé ouvre le lien sur son téléphone et l'ajoute à l'écran d'accueil

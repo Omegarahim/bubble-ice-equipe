@@ -153,7 +153,7 @@ function renderLogin() {
       <label class="f">Mon PIN (6 chiffres)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" required></label>
       <button class="btn" type="submit">Se connecter</button>
       <p class="mute">Code ou PIN oublié ? Demande un nouveau PIN à ton responsable.</p>
-      ${api.demo ? "" : `<button type="button" class="btn ghost small" id="boot">Première installation</button>`}
+      ${api.demo || !new URLSearchParams(location.search).has("installation") ? "" : `<button type="button" class="btn ghost small" id="boot">Première installation</button>`}
     </form>
     ${api.demo ? `<div class="demo"><b>Essayer la démo (PIN 123456)</b>
       <button data-c="PAT-0001">Noufel · patron</button><button data-c="LIL-1000">Mohammed · resp. Lille</button>
@@ -873,7 +873,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.10"; // garder identique à version.json
+const APP_VERSION = "2026-12-06.11"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
