@@ -208,3 +208,6 @@ td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-n
 .surprise-close{position:absolute;top:calc(12px + var(--safe-t));right:14px;width:40px;height:40px;border-radius:50%;border:0;background:#ffffff26;color:#fff;font-size:18px;font-weight:700;cursor:pointer}
 .surprise-play{position:absolute;bottom:calc(40px + var(--safe-b))}
 .surprise-play[hidden]{display:none}
+
+.fbadge{display:inline-block;border-radius:99px;padding:8px 16px;font-weight:800;font-size:17px;letter-spacing:.2px}
+tr.tot td{border-top:2px solid var(--line)}

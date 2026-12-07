@@ -3,6 +3,7 @@ import { ymd, parseYmd, addDays, today, mondayOf, nowHM, hm, workedMinutes, paus
 import { DemoApi } from "./api-demo.js";
 import { createSupabaseApi } from "./api-supabase.js";
 import { tutoCards } from "./tuto.js";
+import { analyse } from "./analyse.js";
 
 const cfg = window.BUBBLE_CONFIG || {};
 const $app = document.getElementById("app");
@@ -162,7 +163,12 @@ function renderShell() {
 
 function route() {
   // "#messages/recus" : ouvre un menu sur un onglet précis (liens des notifications).
-  const [h, sub] = location.hash.slice(1).split("/");
+  let [h, sub] = location.hash.slice(1).split("/");
+  // Fiche analytique d'un employé : patrons et administrateur seulement.
+  if (h === "fiche") {
+    if (isBoss() && sub) { state.ficheId = sub; view = "fiche"; document.querySelectorAll("nav.tabs a").forEach((a) => a.dataset.tab === "accueil" ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")); return render(); }
+    history.replaceState(null, "", "#accueil"); h = "accueil"; sub = null;
+  }
   if (sub) {
     if (h === "messages" && ["envoyer", "envoyes", "recus"].includes(sub)) state.msgTab = sub;
     if (h === "demandes" && ["traiter", "historique", "moi"].includes(sub)) state.dmTab = sub;
@@ -520,6 +526,7 @@ async function accueilManager(main) {
       <h1>Bonjour ${esc(me.prenom)}</h1>
       ${isAdmin() ? `<p class="mute">Compte administrateur : tu vois tout ; tes messages ne partent qu'aux patrons.</p>` : `<div class="row"><button class="btn" data-act="general">Message à toute l'équipe</button><button class="btn" data-act="replace">Trouver un remplaçant</button></div>`}
     </section>
+    ${isBoss() ? ficheSearch() : ""}
     ${pushCard()}
     <section class="stats">
       <div class="stat"><b>${new Set(sh.map((s) => s.user_id)).size}</b><span>en service aujourd'hui</span></div>
@@ -538,8 +545,99 @@ async function accueilManager(main) {
     </section>
     ${showPunch ? punchCard(myTs, ps) : ""}
     ${installHint()}`;
+  if (isBoss()) bindFicheSearch(main);
   actions(main, { tojour: () => { state.tsMode = "jour"; const old = tsP.map((t) => t.work_date).sort()[0]; if (old) state.tsDate = old; },
     general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, notif: enablePush, ...(showPunch ? punchActions(myTs, d, ps) : {}) });
+}
+
+/* ---------------- Fiche analytique (patrons et administrateur seulement) ---------------- */
+const staffList = () => people.filter((p) => ["employe", "responsable"].includes(p.role) && !p.supprime)
+  .sort((a, b) => a.prenom.localeCompare(b.prenom));
+const staffLabel = (p) => `${p.prenom}${p.nom ? " " + p.nom : ""} · ${siteName(p.site_id)}`;
+function ficheSearch() {
+  return `<section class="card"><h2>Rechercher la fiche analytique d'un employé</h2>
+    <form id="fs" class="row" autocomplete="off"><input id="fsq" list="fsl" placeholder="Nom ou prénom…" style="flex:1;min-width:0">
+    <datalist id="fsl">${staffList().map((p) => `<option value="${esc(staffLabel(p))}"></option>`).join("")}</datalist>
+    <button class="btn">Analyser</button></form><p class="mute" id="fsm" hidden></p></section>`;
+}
+function bindFicheSearch(main) {
+  const f = main.querySelector("#fs"); if (!f) return;
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const q = main.querySelector("#fsq").value.trim().toLowerCase(), m = main.querySelector("#fsm");
+    const list = staffList();
+    const hit = list.find((p) => staffLabel(p).toLowerCase() === q)
+      || (() => { const c = list.filter((p) => staffLabel(p).toLowerCase().includes(q)); return c.length === 1 ? c[0] : null; })();
+    if (!q || !hit) { m.hidden = false; m.textContent = q ? "Aucun employé trouvé, ou plusieurs : choisis un nom dans la liste." : "Tape un nom puis choisis-le dans la liste."; return; }
+    location.hash = "#fiche/" + hit.id;
+  };
+}
+const monthLabel = (m) => new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric" }).format(parseYmd(m + "-01")).replace(/^./, (c) => c.toUpperCase());
+const fmtEcart = (v) => (v === null ? "—" : v > 0 ? `${Math.round(v)} min de retard` : v < 0 ? `${Math.round(-v)} min d'avance` : "à l'heure");
+const fmtMin = (v) => (v === null ? "—" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v * 10) / 10).toString().replace(".", ",") + " min");
+const fmt1 = (v) => (v === null ? "—" : (Math.round(v * 10) / 10).toString().replace(".", ","));
+const pct = (v) => `${Math.round(v)} %`;
+async function viewFiche(main) {
+  if (!isBoss()) { location.hash = "#accueil"; return; }
+  const p = people.find((x) => x.id === state.ficheId);
+  if (!p) { main.innerHTML = `<p><a href="#accueil">← Accueil</a></p><div class="empty">Employé introuvable.</div>`; return; }
+  const staff = new Set(staffList().map((x) => x.id));
+  const w0 = analyse({ uid: p.id, staffIds: staff, shifts: [], sheets: [] }).w;
+  const [shifts, sheets] = await Promise.all([api.shifts(null, w0.from, w0.to), api.timesheets(null, w0.from, w0.to)]);
+  const a = analyse({ uid: p.id, staffIds: staff, shifts, sheets });
+  const b = a.badge;
+  // Moyenne de l'équipe des heures travaillées par mois (personnes ayant travaillé ce mois-là).
+  const teamMonth = (m) => { const per = [...staff].map((id) => sheets.filter((t) => t.user_id === id && t.depart && t.work_date.startsWith(m)))
+    .filter((l) => l.length).map((l) => l.reduce((x, t) => x + workedMinutes(t), 0)); return per.length ? Math.round(per.reduce((x, y) => x + y, 0) / per.length) : null; };
+  const row = (label, s, strong) => `<tr${strong ? ' class="tot"' : ""}><td>${strong ? `<b>${label}</b>` : esc(label)}</td><td class="num">${s.jours}</td><td class="num">${dur(s.pres)}</td><td class="num">${dur(s.pause)}</td><td class="num"><b>${dur(s.work)}</b></td><td class="num">${s.plats} / ${s.boissons}</td></tr>`;
+  main.innerHTML = `<p><a href="#accueil">← Accueil</a></p>
+    <section class="card">
+      ${b ? `<div><span class="fbadge" style="background:${b.color};color:${b.ink}">${esc(b.label)}</span></div>` : `<div><span class="fbadge" style="background:var(--soft);color:var(--mute)">Pas encore de badge</span></div>`}
+      ${b && a.temporary ? `<p class="mute"><i>Analyse temporaire, en attente de données supplémentaires</i></p>` : ""}
+      ${!b ? `<p class="mute">Aucune arrivée pointée sur un créneau prévu ces 3 derniers mois.</p>` : ""}
+      <h1>${esc(p.prenom)}${p.nom ? " " + esc(p.nom) : ""}</h1>
+      <p class="mute">${esc(ROLE[p.role])} · ${esc(siteName(p.site_id))}${p.actif ? "" : " · compte désactivé"} · fiche perso, du ${esc(numDate(a.w.from))} à aujourd'hui</p>
+      <p class="mute" style="font-size:13px">🔒 Visible uniquement par les patrons et l'administrateur. L'employé ne voit ni cette fiche ni son badge.</p>
+    </section>
+
+    <section class="list"><h2>Ponctualité · 3 derniers mois</h2>
+      <section class="stats">
+        <div class="stat"><b>${a.p.days ? pct(a.p.latePct) : "—"}</b><span>journées en retard<br>équipe : ${a.team.days ? pct(a.team.latePct) : "—"}</span></div>
+        <div class="stat"><b>${fmtMin(a.p.avg)}</b><span>${a.p.avg !== null && a.p.avg < 0 ? "d'avance" : "de retard"} en moyenne par jour travaillé<br>équipe : ${fmtMin(a.team.avg)}</span></div>
+        <div class="stat"><b>${a.p.days}</b><span>journées comparées<br>(${a.p.lateDays} en retard)</span></div>
+      </section>
+      ${a.p.recurrent ? `<div class="card" style="border-color:#ff7f11"><b>⚠ Jour qui revient : le ${esc(a.p.recurrent.jour)}</b><span>${a.p.recurrent.late} retards sur ${a.p.recurrent.n} ${esc(a.p.recurrent.jour)}s travaillés.</span></div>`
+        : a.p.lateDays ? `<p class="mute">Pas de jour de la semaine qui revient pour les retards.</p>` : ""}
+      ${a.team.recurrent ? `<p class="mute">Équipe : les retards reviennent surtout le ${esc(a.team.recurrent.jour)}.</p>` : ""}
+      <p class="mute" style="font-size:13px">Retard = arrivée pointée après le début du premier créneau prévu de la journée. Moyenne de l'équipe = tous les employés et responsables.</p>
+    </section>
+
+    <section class="list"><h2>Repas · par rapport au temps de travail</h2>
+      <section class="stats">
+        <div class="stat"><b>${fmt1(a.meals.platsPer10h)}</b><span>plats pour 10 h de travail<br>équipe : ${fmt1(a.teamMeals.platsPer10h)}</span></div>
+        <div class="stat"><b>${fmt1(a.meals.boissonsPer10h)}</b><span>boissons pour 10 h de travail<br>équipe : ${fmt1(a.teamMeals.boissonsPer10h)}</span></div>
+        <div class="stat"><b>${a.meals.plats} / ${a.meals.boissons}</b><span>plats / boissons sur 3 mois<br>pour ${dur(a.meals.work)} de travail</span></div>
+      </section>
+    </section>
+
+    <section class="list"><h2>Heures par mois</h2>
+      ${a.hours.slice().reverse().map((h) => { const sitesOf = Object.keys(h.bySite).sort(); const tm = teamMonth(h.month);
+        return `<article class="card"><h3>${esc(monthLabel(h.month))}</h3>
+        ${sitesOf.length ? `<div style="overflow-x:auto"><table class="stack"><thead><tr><th>Boutique</th><th>Jours</th><th>Sur place</th><th>Pause</th><th>Travail effectif</th><th>Plats / boissons</th></tr></thead><tbody>
+          ${sitesOf.map((sid) => row(siteName(sid), h.bySite[sid])).join("")}
+          ${row("Total 3 boutiques", h.total, true)}</tbody></table></div>
+          <p class="mute">Moyenne de l'équipe ce mois-ci : ${tm === null ? "—" : dur(tm)} de travail effectif par personne.</p>` : `<p class="mute">Aucune journée terminée ce mois-ci.</p>`}</article>`; }).join("")}
+    </section>
+
+    <section class="list"><h2>Planning et arrivées · 3 derniers mois</h2>
+      ${a.w.months.slice().reverse().map((m) => { const sh = shifts.filter((s) => s.user_id === p.id && s.work_date.startsWith(m)).sort((x, y) => x.work_date.localeCompare(y.work_date) || x.debut.localeCompare(y.debut));
+        const ar = new Map(a.rows.map((r) => [r.date + "|" + r.site_id + "|" + r.debut, r]));
+        return `<article class="card"><h3>${esc(monthLabel(m))} · ${sh.length} créneau(x)</h3>${sh.length ? `<div style="overflow-x:auto"><table class="stack"><thead><tr><th>Date</th><th>Boutique</th><th>Prévu</th><th>Arrivée</th><th>Écart</th></tr></thead><tbody>
+          ${sh.map((s) => { const r = ar.get(s.work_date + "|" + s.site_id + "|" + hm(s.debut)); const fut = s.work_date > a.w.today;
+            return `<tr><td>${esc(shortDate(s.work_date))}</td><td>${esc(siteName(s.site_id))}</td><td>${hm(s.debut)}–${hm(s.fin)}</td><td>${r?.arrivee || (fut ? "à venir" : "—")}</td>
+            <td>${r && r.ecart !== null ? `<span style="color:${r.ecart > 0 ? "#E53935" : "#008000"};font-weight:700">${esc(fmtEcart(r.ecart))}</span>` : ""}</td></tr>`; }).join("")}
+          </tbody></table></div>` : `<p class="mute">Aucun créneau.</p>`}</article>`; }).join("")}
+    </section>`;
 }
 
 /* ---------------- Heures ---------------- */
@@ -1270,12 +1368,12 @@ function addPersonSheet() {
   });
 }
 
-const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning, messages: viewMessages, demandes: viewDemandes, equipe: viewEquipe };
+const VIEWS = { fiche: viewFiche, accueil: viewAccueil, heures: viewHeures, planning: viewPlanning, messages: viewMessages, demandes: viewDemandes, equipe: viewEquipe };
 
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.12"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.13"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
