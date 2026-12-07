@@ -114,7 +114,7 @@ class SupabaseApi {
     const h = new Set(hid.map((x) => x.message_id));
     return list.filter((m) => !h.has(m.id));
   }
-  async hideSent(id) { ok(await this.sb.from("sent_hidden").upsert({ user_id: this.me.id, message_id: id })); }
+  async hideSent(id) { ok(await this.sb.from("sent_hidden").upsert({ user_id: this.me.id, message_id: id }, { ignoreDuplicates: true })); }
   async free(date, site) {
     const [people, sh, ab] = await Promise.all([
       this.people(this.me.role === "responsable" ? this.me.site_id : site),
