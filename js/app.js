@@ -435,12 +435,13 @@ function settingsSheet() {
     : pushOn || (granted && !pushCut.get()) ? `<p>${tag(["Activées sur ce téléphone", "ok"])}</p><button class="btn ghost small" data-pushoff>Couper sur ce téléphone</button>`
     : `<p class="mute">Pour être prévenu·e même appli fermée.</p><button class="btn small" data-pushon>Activer les notifications</button>`;
   openSheet(`<div class="settings"><div class="row between"><h2>Paramètres</h2><button class="btn ghost small" data-close>Fermer</button></div>
-    <div class="group"><h3>Mon compte</h3><p><b>${esc(me.prenom)}${me.nom ? " " + esc(me.nom) : ""}</b> · ${esc(ROLE[me.role])}${me.role === "patron" ? "" : " · " + esc(siteName(me.site_id))}<br>
+    <div class="group"><h3>Mon compte</h3><p><b>${esc(me.prenom)}${me.nom ? " " + esc(me.nom) : ""}</b> · ${esc(ROLE[me.role])}${["patron", "admin"].includes(me.role) ? "" : " · " + esc(siteName(me.site_id))}<br>
       <span class="mute">Code : <code>${esc(me.code || "")}</code></span></p></div>
     <div class="group"><h3>Apparence</h3>
       <div class="seg" role="group" aria-label="Apparence">${THEMES.map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${k === t}">${l}</button>`).join("")}</div>
       <p class="mute">Auto suit le thème de ton téléphone (clair le jour, sombre le soir si tu l'as réglé ainsi).</p></div>
     <div class="group"><h3>Notifications</h3>${notif}</div>
+    ${me.role === "patron" && !api.demo ? `<div class="group"><h3>Administrateur</h3><p class="mute">Un problème avec l'appli, une demande ou une idée ? Écris directement à Rahim.</p><button class="btn small" data-admin>Contacter l'Administrateur</button></div>` : ""}
     <div class="group"><h3>Aide</h3><p class="mute">Revoir la prise en main de l'appli, carte par carte.</p><button class="btn ghost small" data-tuto>Tutoriel</button></div>
     <button class="btn logout" data-logout>Déconnexion</button></div>`, (p) => {
     p.querySelectorAll("[data-theme-set]").forEach((b) => (b.onclick = () => {
@@ -449,6 +450,11 @@ function settingsSheet() {
     }));
     p.querySelector("[data-pushon]")?.addEventListener("click", async () => { closeSheet(); await enablePush(); settingsSheet(); });
     p.querySelector("[data-pushoff]")?.addEventListener("click", async () => { await pushOff(); pushOn = false; pushCut.set(true); closeSheet(); toast("Notifications coupées sur ce téléphone"); render(); });
+    p.querySelector("[data-admin]")?.addEventListener("click", async () => {
+      const a = (await api.contacts().catch(() => [])).find((c) => c.role === "admin");
+      if (!a) return toast("Le compte administrateur n'est pas encore créé");
+      closeSheet(); composeSheet("un", { user: a.id, admin: true });
+    });
     p.querySelector("[data-tuto]").onclick = () => { closeSheet(); openTuto(false); };
     p.querySelector("[data-logout]").onclick = async () => { await pushOff(); await api.logout(); location.hash = ""; location.reload(); };
   });
@@ -1011,6 +1017,7 @@ async function composeSheet(kind, pre = {}) {
   if (kind === "un") {
     try { ppl = await api.contacts(); } catch (e) { return toast(e.message); }
     // Patron sur une boutique : ses contacts de cette boutique, plus les patrons et la personne à qui il répond.
+    if (pre.admin) ppl = ppl.filter((p) => p.id === pre.user);
     if (me.role === "patron" && site && !pre.user) ppl = ppl.filter((p) => ["patron", "admin"].includes(p.role) || p.site_id === site);
   }
   const groups = [["admin", "Administrateur"], ["patron", "Patrons"], ["responsable", "Responsables"], ["employe", "Employés"]]
@@ -1019,7 +1026,7 @@ async function composeSheet(kind, pre = {}) {
   const scope = me.role === "patron"
     ? `<label class="f">Boutique<select name="site"><option value="">Les 3 boutiques</option>${sites.map((s) => `<option value="${s.id}" ${s.id === site ? "selected" : ""}>${esc(siteName(s.id))}</option>`).join("")}</select></label>` : "";
   const tmr = ymd(addDays(new Date(), 1));
-  const title = { un: pre.user ? "Répondre" : "Message à une personne", site: "Message à toute l'équipe", libres: "Trouver un remplaçant",
+  const title = { un: pre.admin ? "Contacter l'Administrateur" : pre.user ? "Répondre" : "Message à une personne", site: "Message à toute l'équipe", libres: "Trouver un remplaçant",
     responsable: "Message à mon responsable", patron: isAdmin() ? "Message à tous les patrons" : "Message au patron" }[kind];
   openSheet(`<div class="row between"><h2>${title}</h2><button class="btn ghost small" data-close>Fermer</button></div>
     <form id="cf" class="list">
@@ -1228,7 +1235,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.6"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.7"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
