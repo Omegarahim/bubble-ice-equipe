@@ -819,7 +819,7 @@ async function viewPlanning(main) {
         return `<div class="day${d === today() ? " today" : ""}"><div class="d">${esc(shortDate(d).split(" ")[0])}<small>${esc(shortDate(d).split(" ").slice(1).join(" "))}</small></div>
         <div class="list">${a ? `<div class="shift">${tag([ABT[a.type], "no"])}</div>` : ds.length ? ds.map((s) => { const o = offerOf(s);
           return `<div class="shift"><b>${hm(s.debut)} → ${hm(s.fin)}</b><span class="mute">${[s.site_id !== me.site_id ? "à " + esc(siteName(s.site_id)) : "", esc(s.poste || ""), dur(shiftMinutes(s))].filter(Boolean).join(" · ")}</span>
-          ${o ? tag([o.statut === "ouvert" ? "Proposé à l'échange" : `${esc(o.to_nom)} le reprend · à valider`, "wait"]) : d >= today() && s.site_id === me.site_id ? `<button class="btn ghost small" data-act="offer" data-id="${s.id}" data-t="${esc(shortDate(d))} ${hm(s.debut)}–${hm(s.fin)}">Échanger</button>` : ""}</div>`; }).join("") : `<span class="mute">Repos</span>`}</div></div>`; }).join("")}
+          ${o ? `${tag([o.statut === "ouvert" ? "Proposé à l'échange" : `${esc(o.to_nom)} le reprend · à valider`, "wait"])}<button class="btn ghost small" data-act="swcancel" data-id="${o.id}">Annuler</button>` : d >= today() && s.site_id === me.site_id ? `<button class="btn ghost small" data-act="offer" data-id="${s.id}" data-t="${esc(shortDate(d))} ${hm(s.debut)}–${hm(s.fin)}">Échanger</button>` : ""}</div>`; }).join("") : `<span class="mute">Repos</span>`}</div></div>`; }).join("")}
       </section>
       ${swapsEmploye(sw)}`;
     return actions(main, { wk, ...swapActions(), offer: (b) => offerSheet(b.dataset.id, b.dataset.t) });
@@ -915,7 +915,8 @@ function swapsManager(sw) {
 }
 const swapActions = () => ({
   take: async (b) => { await run(() => api.swapTake(b.dataset.id), "C'est noté : ton responsable doit valider"); render(); },
-  swcancel: async (b) => { await run(() => api.swapCancel(b.dataset.id), "Proposition annulée"); render(); },
+  swcancel: (b) => askSure("Annuler la proposition ?", "Tu gardes ton créneau. Si un collègue l'avait déjà repris, il est prévenu.", "Oui, j'annule",
+    async () => { await run(() => api.swapCancel(b.dataset.id), "Proposition annulée : tu gardes ton créneau"); render(); }),
   swok: async (b) => { await run(() => api.swapDecide(b.dataset.id, true), "Échange validé : le planning est à jour"); render(); },
   swno: async (b) => { await run(() => api.swapDecide(b.dataset.id, false), "Échange refusé"); render(); },
 });
@@ -924,7 +925,16 @@ function offerSheet(id, when) {
     <p class="mute">Tes collègues de la boutique qui ne travaillent pas ce jour-là reçoivent une notification. Le premier qui accepte le reprend, puis ton responsable valide. Tant que ce n'est pas validé, le créneau reste à toi.</p>
     <form id="of" class="list"><label class="f">Petit mot (facultatif)<input name="note" maxlength="120" placeholder="ex. rendez-vous médical"></label>
     <div class="row"><button class="btn">Proposer à mes collègues</button><button type="button" class="btn ghost" data-close>Annuler</button></div></form>`, (p) => {
-    p.querySelector("#of").onsubmit = async (e) => { e.preventDefault(); await run(() => api.swapOffer(id, formData(e.target).note.trim()), "Proposé à tes collègues"); closeSheet(); render(); };
+    p.querySelector("#of").onsubmit = (e) => { e.preventDefault(); const note = formData(e.target).note.trim(); closeSheet();
+      askSure("Confirmer la proposition ?", `Ton créneau du ${when} sera proposé à tes collègues. Tu pourras annuler tant que ton responsable n'a pas validé.`, "Oui, je propose",
+        async () => { await run(() => api.swapOffer(id, note), "Proposé à tes collègues"); render(); }); };
+  });
+}
+// Fenêtre de confirmation simple (Oui / Non).
+function askSure(title, text, yes, onYes) {
+  openSheet(`<h2>${esc(title)}</h2><p class="mute">${esc(text)}</p>
+    <div class="row"><button class="btn" id="sure">${esc(yes)}</button><button type="button" class="btn ghost" data-close>Non, retour</button></div>`, (p) => {
+    p.querySelector("#sure").onclick = async () => { closeSheet(); await onYes(); };
   });
 }
 
@@ -1264,7 +1274,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.10"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.11"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

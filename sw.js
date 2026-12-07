@@ -1,6 +1,6 @@
 // Service worker : garde l'appli disponible même avec un réseau faible.
 // Les données (heures, planning…) viennent toujours du serveur ; seuls les fichiers de l'appli sont mis en cache.
-const CACHE = "bubble-ice-v30";
+const CACHE = "bubble-ice-v31";
 const FILES = ["./", "index.html", "styles.css", "manifest.webmanifest", "js/config.js", "js/app.js", "js/util.js",
   "js/api-demo.js", "js/api-supabase.js", "js/tuto.js", "icons/logo.png", "icons/icon-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" }))))); self.skipWaiting(); });
