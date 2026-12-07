@@ -611,22 +611,15 @@ const staffList = () => { const o = siteOrder(curSite()); return people.filter((
   .sort((a, b) => (o.indexOf(a.site_id) + 1 || 99) - (o.indexOf(b.site_id) + 1 || 99) || a.prenom.localeCompare(b.prenom, "fr", { sensitivity: "base" })); };
 const staffLabel = (p) => `${p.prenom}${p.nom ? " " + p.nom : ""} · ${siteName(p.site_id)}`;
 function ficheSearch() {
+  // Rendu seulement pour les patrons et l'administrateur (isBoss) ; la page #fiche vérifie aussi isBoss.
   return `<section class="card"><h2>Rechercher la fiche analytique d'un employé</h2>
-    <form id="fs" class="row" autocomplete="off"><input id="fsq" list="fsl" placeholder="Nom ou prénom…" style="flex:1;min-width:0">
-    <datalist id="fsl">${staffList().map((p) => `<option value="${esc(staffLabel(p))}"></option>`).join("")}</datalist>
-    <button class="btn">Analyser</button></form><p class="mute" id="fsm" hidden></p></section>`;
+    <form id="fs" class="row" autocomplete="off" style="align-items:start">${peopleSelect({ id: "fsu", list: staffList(), first: curSite(), required: true, style: "flex:1;min-width:0" })}
+    <button class="btn">Analyser</button></form></section>`;
 }
 function bindFicheSearch(main) {
-  const f = main.querySelector("#fs"); if (!f) return;
-  f.onsubmit = (e) => {
-    e.preventDefault();
-    const q = main.querySelector("#fsq").value.trim().toLowerCase(), m = main.querySelector("#fsm");
-    const list = staffList();
-    const hit = list.find((p) => staffLabel(p).toLowerCase() === q)
-      || (() => { const c = list.filter((p) => staffLabel(p).toLowerCase().includes(q)); return c.length === 1 ? c[0] : null; })();
-    if (!q || !hit) { m.hidden = false; m.textContent = q ? "Aucun employé trouvé, ou plusieurs : choisis un nom dans la liste." : "Tape un nom puis choisis-le dans la liste."; return; }
-    location.hash = "#fiche/" + hit.id;
-  };
+  const f = main.querySelector("#fs"); if (!f || !isBoss()) return;
+  bindPeopleSearch(f);
+  f.onsubmit = (e) => { e.preventDefault(); const id = f.querySelector("#fsu").value; if (id && isBoss()) location.hash = "#fiche/" + id; };
 }
 const monthLabel = (m) => new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric" }).format(parseYmd(m + "-01")).replace(/^./, (c) => c.toUpperCase());
 const fmtEcart = (v) => (v === null ? "—" : v > 0 ? `${Math.round(v)} min de retard` : v < 0 ? `${Math.round(-v)} min d'avance` : "à l'heure");
@@ -1527,7 +1520,7 @@ const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.18"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.19"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
