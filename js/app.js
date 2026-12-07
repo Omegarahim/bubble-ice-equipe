@@ -29,6 +29,41 @@ const curSite = () => (isBoss() ? siteFilter : me.site_id);
 const siteName = (id) => (sites.find((s) => s.id === id)?.nom || "").replace("Bubble Ice ", "") || "—";
 const person = (id) => people.find((p) => p.id === id) || directory.find((p) => p.id === id) || (me.id === id ? me : null);
 const pname = (id) => { const p = person(id); return p ? `${p.prenom}${p.nom ? " " + p.nom : ""}` : "—"; };
+/* Listes de personnes : groupées par boutique (celle en cours d'abord), puis par prénom de A à Z,
+   avec un champ qui filtre sur le début du prénom (demande de Rahim). */
+const fold = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const siteOrder = (first) => { const ids = ["lille", "roubaix", "lens"].filter((id) => sites.some((s) => s.id === id)); sites.forEach((s) => ids.includes(s.id) || ids.push(s.id));
+  return first && ids.includes(first) ? [first, ...ids.filter((i) => i !== first)] : ids; };
+function peopleGroups(list, first, { bosses = "last" } = {}) {
+  const byName = (a, b) => a.prenom.localeCompare(b.prenom, "fr", { sensitivity: "base" }) || (a.nom || "").localeCompare(b.nom || "", "fr");
+  const isB = (p) => ["patron", "admin"].includes(p.role);
+  const g = siteOrder(first).map((sid) => [siteName(sid), list.filter((p) => !isB(p) && p.site_id === sid).sort(byName)]);
+  const rest = list.filter((p) => !isB(p) && !siteOrder().includes(p.site_id)).sort(byName);
+  if (rest.length) g.push(["Autres", rest]);
+  const adm = list.filter((p) => p.role === "admin"), pat = list.filter((p) => p.role === "patron").sort(byName);
+  const top = [...(adm.length ? [["Administrateur", adm]] : []), ...(pat.length ? [["Patrons", pat]] : [])];
+  return (bosses === "first" ? [...top, ...g] : [...g, ...top]).filter(([, l]) => l.length);
+}
+// Un <select> de personnes précédé d'un champ de recherche. Les options sont reconstruites à chaque frappe (iPhone ignore les options cachées).
+function peopleSelect({ name = "", id = "", list, first, selected = "", placeholder = "", required = false, bosses, style = "" }) {
+  const data = peopleGroups(list, first, { bosses }).map(([l, ps]) => [l, ps.map((p) => ({ v: p.id, t: `${p.prenom}${p.nom ? " " + p.nom : ""}${["patron", "admin"].includes(p.role) || !p.site_id ? "" : " · " + siteName(p.site_id)}`, k: fold(p.prenom) }))]);
+  return `<div class="psel" data-psel='${esc(JSON.stringify({ data, placeholder, selected }))}'>
+    <input type="search" class="pq" placeholder="Tape les premières lettres du prénom…" autocomplete="off" aria-label="Rechercher un prénom">
+    <select ${name ? `name="${name}"` : ""} ${id ? `id="${id}"` : ""} ${required ? "required" : ""} ${style ? `style="${style}"` : ""}>${pselOptions(data, "", placeholder, selected)}</select></div>`;
+}
+function pselOptions(data, q, placeholder, selected) {
+  const f = data.map(([l, ps]) => [l, ps.filter((p) => !q || p.k.startsWith(q))]).filter(([, ps]) => ps.length);
+  const n = f.reduce((a, [, ps]) => a + ps.length, 0);
+  const sel = q && n === 1 ? f[0][1][0].v : selected;
+  return `${placeholder && !(q && n === 1) ? `<option value="">${esc(q && !n ? "Aucun prénom ne commence par « " + q + " »" : placeholder)}</option>` : ""}${f.map(([l, ps]) => `<optgroup label="${esc(l)}">${ps.map((p) => `<option value="${p.v}" ${p.v === sel ? "selected" : ""}>${esc(p.t)}</option>`).join("")}</optgroup>`).join("")}`;
+}
+function bindPeopleSearch(root) {
+  root.querySelectorAll("[data-psel]").forEach((w) => {
+    if (w.dataset.bound) return; w.dataset.bound = "1";
+    const cfg = JSON.parse(w.dataset.psel), q = w.querySelector(".pq"), sel = w.querySelector("select");
+    q.oninput = () => { const v = fold(q.value.trim()); sel.innerHTML = pselOptions(cfg.data, v, cfg.placeholder, sel.value || cfg.selected); sel.dispatchEvent(new Event("change", { bubbles: true })); };
+  });
+}
 const tag = ([t, c]) => `<span class="tag ${c}">${esc(t)}</span>`;
 
 /* ---------------- Utilitaires d'interface ---------------- */
@@ -41,8 +76,9 @@ function openSheet(html, bind) {
   $sheet.innerHTML = `<div class="panel" role="dialog" aria-modal="true">${html}</div>`;
   $sheet.hidden = false;
   const panel = $sheet.firstElementChild;
-  panel.querySelector("input,select,textarea")?.focus({ preventScroll: true });
+  panel.querySelector("input:not(.pq),select,textarea")?.focus({ preventScroll: true });
   bind?.(panel);
+  bindPeopleSearch(panel);
   return panel;
 }
 function closeSheet() { $sheet.hidden = true; $sheet.innerHTML = ""; }
@@ -208,6 +244,7 @@ async function render() {
   try {
     await VIEWS[view](main);
     labelStacks(main);
+    bindPeopleSearch(main);
   } catch (e) {
     console.error(e);
     main.innerHTML = `<div class="empty">Impossible de charger cette page : ${esc(e.message)}</div>`;
@@ -551,8 +588,8 @@ async function accueilManager(main) {
 }
 
 /* ---------------- Fiche analytique (patrons et administrateur seulement) ---------------- */
-const staffList = () => people.filter((p) => ["employe", "responsable"].includes(p.role) && !p.supprime)
-  .sort((a, b) => a.prenom.localeCompare(b.prenom));
+const staffList = () => { const o = siteOrder(curSite()); return people.filter((p) => ["employe", "responsable"].includes(p.role) && !p.supprime)
+  .sort((a, b) => (o.indexOf(a.site_id) + 1 || 99) - (o.indexOf(b.site_id) + 1 || 99) || a.prenom.localeCompare(b.prenom, "fr", { sensitivity: "base" })); };
 const staffLabel = (p) => `${p.prenom}${p.nom ? " " + p.nom : ""} · ${siteName(p.site_id)}`;
 function ficheSearch() {
   return `<section class="card"><h2>Rechercher la fiche analytique d'un employé</h2>
@@ -891,12 +928,13 @@ function fillForSheet(d0) {
   const d = d0 < "2026-12-01" ? "2026-12-01" : d0 > today() ? today() : d0;
   openSheet(`<div class="row between"><h2>Remplir pour un employé</h2><button class="btn ghost small" data-close>Fermer</button></div>
     <form id="ff" class="list">
-      <label class="f">Employé<select name="user" required><option value="">Choisir…</option>${ppl.map((p) => `<option value="${p.id}">${esc(p.prenom)}${p.nom ? " " + esc(p.nom) : ""}${p.site_id ? " · " + esc(siteName(p.site_id)) : ""}</option>`).join("")}</select></label>
+      <label class="f">Employé${peopleSelect({ name: "user", list: ppl, first: curSite(), placeholder: "Choisir…", required: true })}</label>
       <label class="f">Boutique<select name="site">${sites.map((s) => `<option value="${s.id}">${esc(siteName(s.id))}</option>`).join("")}</select></label>
       <label class="f">Jour<input type="date" name="date" value="${d}" min="2026-12-01" max="${today()}" required></label>
       <p class="mute">Si une feuille existe déjà ce jour-là dans cette boutique, elle s'ouvre pour être corrigée.</p>
       <button class="btn">Continuer</button></form>`, (panel) => {
     const f = panel.querySelector("#ff");
+    if (curSite()) f.site.value = curSite();
     f.user.onchange = () => { const p = person(f.user.value); if (p?.site_id) f.site.value = p.site_id; };
     f.onsubmit = async (e) => {
       e.preventDefault(); const v = formData(f);
@@ -970,8 +1008,7 @@ async function heuresMois(main, seg, nav) {
   main.innerHTML = `${seg}<div class="row between"><h1>${esc(label)}</h1>
       <select id="mo" style="width:auto" aria-label="Mois">${[cur, prev].map((v) => `<option value="${v}" ${v === state.month ? "selected" : ""}>${esc(monthLabel(v))}</option>`).join("")}</select></div>
     <section class="card"><h2>Feuille d'un employé</h2>
-      ${staff.length ? `<div class="row"><select id="emp" style="flex:1;min-width:180px" aria-label="Employé">
-          <option value="">Choisir un nom…</option>${staff.map((id) => `<option value="${id}" ${id === emp ? "selected" : ""}>${esc(pname(id))}</option>`).join("")}</select>
+      ${staff.length ? `<div class="row" style="align-items:end">${peopleSelect({ id: "emp", list: staff.map(person).filter(Boolean), first: site, selected: emp || "", placeholder: "Choisir un nom…", style: "flex:1;min-width:180px" })}
         <button class="btn" data-act="voir">Voir</button></div>
         <p class="mute">Le détail de chaque journée (arrivée, départ, pauses, repas), boutique par boutique, puis le total du mois.</p>`
         : `<div class="empty">Aucune feuille d'heures ce mois-ci.</div>`}</section>
@@ -1067,7 +1104,7 @@ async function viewPlanning(main) {
       const sid = b.dataset.s, cand = others(sid);
       openSheet(`<div class="row between"><h2>Ajouter au planning de ${esc(siteName(sid))}</h2><button class="btn ghost small" data-close>Fermer</button></div>
         <p class="mute">Pour faire venir quelqu'un d'une autre boutique en renfort. Ses créneaux ici comptent pour ${esc(siteName(sid))}.</p>
-        <form id="xf" class="list"><label class="f">Personne<select name="u">${cand.map((p) => `<option value="${p.id}">${esc(p.prenom)}${p.nom ? " " + esc(p.nom) : ""} · ${esc(siteName(p.site_id))}</option>`).join("")}</select></label>
+        <form id="xf" class="list"><label class="f">Personne${peopleSelect({ name: "u", list: cand, first: sid, required: true, placeholder: "Choisir…" })}</label>
         <button class="btn">Ajouter la ligne</button></form>`, (panel) => {
         panel.querySelector("#xf").onsubmit = (e) => {
           e.preventDefault();
@@ -1260,9 +1297,6 @@ async function composeSheet(kind, pre = {}) {
     if (pre.admin) ppl = ppl.filter((p) => p.id === pre.user);
     if (me.role === "patron" && site && !pre.user) ppl = ppl.filter((p) => ["patron", "admin"].includes(p.role) || p.site_id === site);
   }
-  const groups = [["admin", "Administrateur"], ["patron", "Patrons"], ["responsable", "Responsables"], ["employe", "Employés"]]
-    .map(([r, l]) => [l, ppl.filter((p) => p.role === r)]).filter(([, l]) => l.length);
-  const opt = (p) => `<option value="${p.id}" ${p.id === pre.user ? "selected" : ""}>${esc(p.prenom)}${p.nom ? " " + esc(p.nom) : ""}${["patron", "admin"].includes(p.role) ? "" : " · " + esc(siteName(p.site_id))}</option>`;
   const scope = me.role === "patron"
     ? `<label class="f">Boutique<select name="site"><option value="">Les 3 boutiques</option>${sites.map((s) => `<option value="${s.id}" ${s.id === site ? "selected" : ""}>${esc(siteName(s.id))}</option>`).join("")}</select></label>` : "";
   const tmr = ymd(addDays(new Date(), 1));
@@ -1270,7 +1304,7 @@ async function composeSheet(kind, pre = {}) {
     responsable: "Message à mon responsable", patron: isAdmin() ? "Message à tous les patrons" : "Message au patron" }[kind];
   openSheet(`<div class="row between"><h2>${title}</h2><button class="btn ghost small" data-close>Fermer</button></div>
     <form id="cf" class="list">
-      ${kind === "un" ? (ppl.length ? `<label class="f">Destinataire<select name="user" required>${groups.map(([l, list]) => `<optgroup label="${l}">${list.map(opt).join("")}</optgroup>`).join("")}</select></label>`
+      ${kind === "un" ? (ppl.length ? `<label class="f">Destinataire${peopleSelect({ name: "user", list: ppl, first: site || me.site_id, selected: pre.user || "", required: true, bosses: "first", placeholder: ppl.length > 1 && !pre.user ? "Choisir…" : "" })}</label>`
           : `<p>${tag(["Personne à qui écrire pour l'instant", "wait"])}</p>`) : ["site", "libres"].includes(kind) ? scope : ""}
       ${kind === "libres" ? `<div class="grid2"><label class="f">Date à remplacer<input type="date" name="date" value="${tmr}" min="${today()}" required></label>
         <label class="f">Horaire<input name="horaire" placeholder="ex. 14h – 20h"></label></div><div id="free" class="mute">Recherche…</div>` : ""}
@@ -1475,7 +1509,7 @@ const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.16"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.17"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
