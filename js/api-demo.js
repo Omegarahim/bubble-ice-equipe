@@ -94,6 +94,8 @@ export class DemoApi {
   async logout() { this.db.me = null; this.save(); }
   async tutoSeen() { return !!this.me.tuto_vu; }
   async markTutoSeen() { this.me.tuto_vu = true; const p = this.db.people.find((x) => x.id === this.me.id); if (p) p.tuto_vu = true; this.save(); }
+  async surprise() { return null; }
+  async markSurpriseSeen() {}
   async pushKey() { throw new Error("Les notifications marchent dans la vraie appli, pas dans la démo"); }
   async savePush() {}
   async removePush() {}

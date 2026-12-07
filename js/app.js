@@ -85,10 +85,37 @@ async function start() {
   pushRefresh();
   window.addEventListener("hashchange", route);
   await openFromNotification();
+  await maybeSurprise();
   if (!isAdmin() && !(await api.tutoSeen())) openTuto(true);
   route();
   setInterval(kickCheck, 30 * 1000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") kickCheck(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { kickCheck(); maybeSurprise(); } });
+}
+
+// Vidéo surprise : profiles.surprise = adresse d'une vidéo, jouée une seule fois puis effacée.
+let surpriseOpen = false;
+async function maybeSurprise() {
+  if (surpriseOpen || !me) return;
+  let src = null;
+  try { src = await api.surprise(); } catch {}
+  if (!src) return;
+  surpriseOpen = true;
+  try { await api.markSurpriseSeen(); } catch {}
+  return new Promise((resolve) => {
+    const box = document.createElement("div");
+    box.className = "surprise"; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-label", "Surprise");
+    box.innerHTML = `<video src="${esc(src)}" autoplay muted playsinline preload="auto"></video>
+      <button class="surprise-close" data-close aria-label="Fermer">✕</button>
+      <button class="btn surprise-play" data-play hidden>▶ Lancer la vidéo</button>`;
+    document.body.appendChild(box);
+    const v = box.querySelector("video"), play = box.querySelector("[data-play]");
+    const close = () => { box.remove(); surpriseOpen = false; resolve(); };
+    box.querySelector("[data-close]").onclick = close;
+    v.addEventListener("ended", () => setTimeout(close, 900));
+    play.onclick = () => { play.hidden = true; v.play().catch(() => {}); };
+    v.play().catch(() => {});
+    setTimeout(() => { if (v.paused && !v.ended && box.isConnected) play.hidden = false; }, 1500);
+  });
 }
 
 // Compte désactivé ou supprimé pendant que l'appli est ouverte : déconnexion immédiate.
@@ -1237,7 +1264,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.8"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.9"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

@@ -820,3 +820,12 @@ language sql stable security definer set search_path = public as $$
   )::int;
 $$;
 revoke execute on function public.badge_count(uuid) from public, anon, authenticated;
+
+-- Vidéo surprise (demande Rahim, 2026-12-07) : adresse d'une vidéo jouée une seule fois à l'ouverture, puis effacée.
+alter table public.profiles add column if not exists surprise text;
+create or replace function public.surprise_vue() returns void
+language sql security definer set search_path = public as $$
+  update profiles set surprise = null where id = auth.uid();
+$$;
+revoke execute on function public.surprise_vue() from public, anon;
+grant execute on function public.surprise_vue() to authenticated;

@@ -1,6 +1,6 @@
 // Service worker : garde l'appli disponible même avec un réseau faible.
 // Les données (heures, planning…) viennent toujours du serveur ; seuls les fichiers de l'appli sont mis en cache.
-const CACHE = "bubble-ice-v28";
+const CACHE = "bubble-ice-v29";
 const FILES = ["./", "index.html", "styles.css", "manifest.webmanifest", "js/config.js", "js/app.js", "js/util.js",
   "js/api-demo.js", "js/api-supabase.js", "js/tuto.js", "icons/logo.png", "icons/icon-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" }))))); self.skipWaiting(); });
@@ -14,6 +14,7 @@ self.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== "GET" || u.origin !== location.origin) return;
   if (u.pathname.endsWith("/version.json")) return; // toujours en direct
+  if (u.pathname.includes("/video/")) return; // vidéos : lecture directe (iPhone demande des morceaux du fichier)
   e.respondWith(fetch(e.request, { cache: "no-cache" }).then((r) => {
     if (r.ok) { const c = r.clone(); caches.open(CACHE).then((x) => x.put(e.request, c)); }
     return r;

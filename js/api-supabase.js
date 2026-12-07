@@ -32,6 +32,17 @@ class SupabaseApi {
   // Tutoriel : vu une fois par compte (copie locale si le réseau manque au moment de fermer)
   async tutoSeen() { try { if (localStorage.getItem("bubble-tuto-" + this.me.id)) return true; } catch {} return !!this.me.tuto_vu; }
   async markTutoSeen() { try { localStorage.setItem("bubble-tuto-" + this.me.id, "1"); } catch {} this.me.tuto_vu = true; ok(await this.sb.rpc("tuto_vu")); }
+  async surprise() {
+    const { data } = await this.sb.from("profiles").select("surprise").eq("id", this.me.id).maybeSingle();
+    const src = data?.surprise;
+    try { if (!src || localStorage.getItem("bubble-surprise-" + this.me.id) === src) return null; } catch {}
+    return src;
+  }
+  async markSurpriseSeen() {
+    const { data } = await this.sb.from("profiles").select("surprise").eq("id", this.me.id).maybeSingle();
+    try { if (data?.surprise) localStorage.setItem("bubble-surprise-" + this.me.id, data.surprise); } catch {}
+    ok(await this.sb.rpc("surprise_vue"));
+  }
   // Notifications push
   async pushKey() {
     const r = await fetch(`${this.cfg.supabaseUrl}/functions/v1/push?key`);
