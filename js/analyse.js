@@ -95,3 +95,59 @@ export function analyse({ uid, staffIds, shifts, sheets, now = new Date() }) {
     teamMeals: meals(sheets, staffIds),
   };
 }
+
+/* ---------------- Statistiques par site (patrons et administrateur seulement) ---------------- */
+// Horaires par défaut (Google, décembre 2026) si la boutique n'en a pas encore d'enregistrés. 0 = dimanche … 6 = samedi.
+export const DEFAULT_HORAIRES = {
+  lille: { ouverture: "14:30", fermeture: { 0: "01:00", 1: "00:00", 2: "00:00", 3: "00:00", 4: "00:00", 5: "02:00", 6: "02:00" } },
+  roubaix: { ouverture: "14:30", fermeture: { 0: "01:00", 1: "00:00", 2: "00:00", 3: "00:00", 4: "00:00", 5: "01:00", 6: "01:00" } },
+  lens: { ouverture: "14:30", fermeture: { 0: "01:00", 1: "00:00", 2: "00:00", 3: "00:00", 4: "00:00", 5: "01:00", 6: "01:00" } },
+};
+export const horairesOf = (site) => (site?.horaires?.fermeture ? site.horaires : DEFAULT_HORAIRES[site?.id] || { ouverture: "14:30", fermeture: {} });
+// Une heure du soir ou de la nuit en minutes depuis le début de la journée de service (avant 6 h = nuit suivante).
+const nightMin = (t) => { const m = toMin(t); return m < 360 ? m + 1440 : m; };
+
+export const TEAM_BADGES = BADGES.map((b, i) => ({ ...b, label: ["Équipe parfaite", "Équipe ponctuelle", "Équipe légèrement retardataire", "Équipe à reprendre", "Équipe à convoquer"][i] }));
+export const teamBadgeFor = (avg) => (avg === null ? null : TEAM_BADGES.find((b) => avg <= b.max));
+
+// Ménage : pour chaque créneau qui finit à l'heure de fermeture du jour, temps entre la fermeture et le départ pointé.
+// Les écarts aberrants (départ plus d'1 h avant la fermeture ou plus de 6 h après) sont ignorés : oubli de pointage.
+export function cleaning(site, shifts, sheets, todayStr) {
+  const h = horairesOf(site), out = [];
+  for (const s of shifts) {
+    if (s.site_id !== site.id || s.work_date >= todayStr) continue;
+    const close = h.fermeture[parseYmd(s.work_date).getDay()];
+    if (!close || hm(s.fin) !== close) continue;
+    const t = sheets.find((x) => x.user_id === s.user_id && x.work_date === s.work_date && x.site_id === s.site_id);
+    if (!t?.depart) continue;
+    const d = nightMin(t.depart) - nightMin(close);
+    if (d < -60 || d > 360) continue;
+    out.push({ date: s.work_date, user_id: s.user_id, close, depart: hm(t.depart), minutes: d });
+  }
+  const avg = out.length ? out.reduce((a, x) => a + x.minutes, 0) / out.length : null;
+  return { rows: out.sort((a, b) => b.date.localeCompare(a.date)), avg, closings: new Set(out.map((x) => x.date)).size };
+}
+
+export const CLEAN_TOLERANCE = 10; // minutes autour de la moyenne des 3 boutiques
+export function cleaningBadge(avg, ref) {
+  if (avg === null || ref === null) return null;
+  if (Math.abs(avg - ref) <= CLEAN_TOLERANCE) return { label: "Temps de ménage dans la moyenne", color: "#008000", ink: "#fff" };
+  return avg < ref ? { label: "Temps de ménage moyen raccourci", color: "#00b894", ink: "#fff" } : { label: "Temps de ménage moyen allongé", color: "#ff7f11", ink: "#fff" };
+}
+
+// Toutes les stats des 3 boutiques d'un coup (la comparaison du ménage a besoin des 3).
+export function siteStats({ sites, userIds, shifts, sheets, now = new Date() }) {
+  const w = window3(now);
+  const res = {};
+  for (const site of sites) {
+    const sh = shifts.filter((s) => s.site_id === site.id), ts = sheets.filter((t) => t.site_id === site.id);
+    const rows = [...userIds].flatMap((id) => arrivals(sh, ts, id, w.today));
+    const p = punctuality(rows);
+    const months = new Set(ts.filter((t) => t.arrivee).map((t) => t.work_date.slice(0, 7))).size;
+    res[site.id] = { p, badge: teamBadgeFor(p.avg), temporary: months < 3, clean: cleaning(site, sh, ts, w.today) };
+  }
+  const avgs = Object.values(res).map((r) => r.clean.avg).filter((v) => v !== null);
+  const ref = avgs.length ? avgs.reduce((a, b) => a + b, 0) / avgs.length : null;
+  for (const r of Object.values(res)) r.cleanBadge = avgs.length > 1 ? cleaningBadge(r.clean.avg, ref) : null;
+  return { w, res, ref };
+}

@@ -103,7 +103,7 @@ export class DemoApi {
   notify() { this.listeners.forEach((f) => f()); }
 
   async sites() { return this.db.sites; }
-  async updateSite(id, patch) { this.guard(this.me?.role === "patron"); Object.assign(this.db.sites.find((s) => s.id === id), patch); this.save(); }
+  async updateSite(id, patch) { this.guard(["patron", "admin"].includes(this.me?.role)); Object.assign(this.db.sites.find((s) => s.id === id), patch); this.save(); }
   async people(site) {
     return this.db.people.filter((p) => (p.id === this.me.id || this.manages(p.site_id)) && (!site || p.site_id === site)).map((p) => this.clean(p));
   }

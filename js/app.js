@@ -3,7 +3,7 @@ import { ymd, parseYmd, addDays, today, mondayOf, nowHM, hm, workedMinutes, paus
 import { DemoApi } from "./api-demo.js";
 import { createSupabaseApi } from "./api-supabase.js";
 import { tutoCards } from "./tuto.js";
-import { analyse } from "./analyse.js";
+import { analyse, siteStats, horairesOf, JOURS, CLEAN_TOLERANCE } from "./analyse.js";
 
 const cfg = window.BUBBLE_CONFIG || {};
 const $app = document.getElementById("app");
@@ -165,8 +165,8 @@ function route() {
   // "#messages/recus" : ouvre un menu sur un onglet précis (liens des notifications).
   let [h, sub] = location.hash.slice(1).split("/");
   // Fiche analytique d'un employé : patrons et administrateur seulement.
-  if (h === "fiche") {
-    if (isBoss() && sub) { state.ficheId = sub; view = "fiche"; document.querySelectorAll("nav.tabs a").forEach((a) => a.dataset.tab === "accueil" ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")); return render(); }
+  if (h === "fiche" || h === "stats") {
+    if (isBoss() && (sub || h === "stats")) { if (h === "fiche") state.ficheId = sub; view = h; document.querySelectorAll("nav.tabs a").forEach((a) => a.dataset.tab === "accueil" ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")); return render(); }
     history.replaceState(null, "", "#accueil"); h = "accueil"; sub = null;
   }
   if (sub) {
@@ -526,7 +526,7 @@ async function accueilManager(main) {
       <h1>Bonjour ${esc(me.prenom)}</h1>
       ${isAdmin() ? `<p class="mute">Compte administrateur : tu vois tout ; tes messages ne partent qu'aux patrons.</p>` : `<div class="row"><button class="btn" data-act="general">Message à toute l'équipe</button><button class="btn" data-act="replace">Trouver un remplaçant</button></div>`}
     </section>
-    ${isBoss() ? ficheSearch() : ""}
+    ${isBoss() ? `<a class="btn" href="#stats" style="justify-self:start">📊 Statistiques par site</a>` + ficheSearch() : ""}
     ${pushCard()}
     <section class="stats">
       <div class="stat"><b>${new Set(sh.map((s) => s.user_id)).size}</b><span>en service aujourd'hui</span></div>
@@ -638,6 +638,70 @@ async function viewFiche(main) {
             <td>${r && r.ecart !== null ? `<span style="color:${r.ecart > 0 ? "#E53935" : "#008000"};font-weight:700">${esc(fmtEcart(r.ecart))}</span>` : ""}</td></tr>`; }).join("")}
           </tbody></table></div>` : `<p class="mute">Aucun créneau.</p>`}</article>`; }).join("")}
     </section>`;
+}
+
+/* ---------------- Statistiques par site (patrons et administrateur seulement) ---------------- */
+const durM = (v) => (v === null ? "—" : `${v < 0 ? "−" : ""}${dur(Math.round(Math.abs(v)))}`);
+async function viewStats(main) {
+  if (!isBoss()) { location.hash = "#accueil"; return; }
+  const sid = state.statSite || "lille";
+  const site = sites.find((x) => x.id === sid) || sites[0];
+  const w = siteStats({ sites: [], userIds: new Set(), shifts: [], sheets: [] }).w;
+  const [shifts, sheets] = await Promise.all([api.shifts(null, w.from, w.to), api.timesheets(null, w.from, w.to)]);
+  const ids = new Set(people.filter((p) => p.role !== "admin").map((p) => p.id));
+  for (const x of [...shifts, ...sheets]) if (!people.some((p) => p.id === x.user_id && p.role === "admin")) ids.add(x.user_id);
+  const st = siteStats({ sites, userIds: ids, shifts, sheets });
+  const r = st.res[site.id], b = r.badge, cb = r.cleanBadge, h = horairesOf(site);
+  const order = ["lille", "roubaix", "lens"].filter((id) => sites.some((x) => x.id === id));
+  main.innerHTML = `<p><a href="#accueil">← Accueil</a></p>
+    <h1>Statistiques par site</h1>
+    <div class="seg">${order.map((id) => `<button data-act="site" data-id="${id}" aria-pressed="${id === site.id}">${esc(siteName(id))}</button>`).join("")}</div>
+    <section class="card" style="text-align:center;justify-items:center">
+      <p class="mute">${esc(site.nom)} · du ${esc(numDate(st.w.from))} à aujourd'hui</p>
+      ${b ? `<span class="fbadge big" style="background:${b.color};color:${b.ink}">${esc(b.label)}</span>` : `<span class="fbadge big" style="background:var(--soft);color:var(--mute)">Pas encore de badge</span>`}
+      ${b && r.temporary ? `<p class="mute"><i>Analyse provisoire, en attente de données supplémentaires</i></p>` : ""}
+      <p class="mute" style="font-size:13px">🔒 Visible uniquement par les patrons et l'administrateur.</p>
+    </section>
+    <section class="list"><h2>Retards de l'équipe · 3 derniers mois</h2>
+      <section class="stats">
+        <div class="stat"><b>${fmtMin(r.p.avg)}</b><span>${r.p.avg !== null && r.p.avg < 0 ? "d'avance" : "de retard"} moyen par journée travaillée</span></div>
+        <div class="stat"><b>${r.p.days ? pct(r.p.latePct) : "—"}</b><span>journées en retard (${r.p.lateDays} sur ${r.p.days})</span></div>
+        ${order.filter((id) => id !== site.id).map((id) => `<div class="stat"><b>${fmtMin(st.res[id].p.avg)}</b><span>${esc(siteName(id))}</span></div>`).join("")}
+      </section>
+      ${r.p.recurrent ? `<p><b>⚠ Les retards reviennent surtout le ${esc(r.p.recurrent.jour)}</b> (${r.p.recurrent.late} sur ${r.p.recurrent.n}).</p>` : ""}
+    </section>
+    <section class="list"><h2>Temps de ménage après la fermeture</h2>
+      <section class="card">
+        <div class="row between" style="align-items:center;flex-wrap:wrap;gap:10px"><div><b style="font-family:'Baloo 2';font-size:34px">${r.clean.avg === null ? "—" : dur(Math.round(Math.max(0, r.clean.avg)))}</b><br><span class="mute">en moyenne, sur ${r.clean.rows.length} départ(s) de fermeture · ${r.clean.closings} soirée(s)</span></div>
+        ${cb ? `<span class="fbadge" style="background:${cb.color};color:${cb.ink}">${esc(cb.label)}</span>` : ""}</div>
+        <p class="mute">Moyenne des 3 boutiques : ${st.ref === null ? "—" : dur(Math.round(Math.max(0, st.ref)))} · « dans la moyenne » = à ${CLEAN_TOLERANCE} minutes près.
+          ${order.map((id) => `${esc(siteName(id))} : ${st.res[id].clean.avg === null ? "—" : dur(Math.round(Math.max(0, st.res[id].clean.avg)))}`).join(" · ")}</p>
+        ${r.clean.rows.length < 10 ? `<p class="mute"><i>Provisoire : encore peu de fermetures pointées.</i></p>` : ""}
+        <p class="mute" style="font-size:13px">Fermeture = créneau prévu qui finit à l'heure de fermeture du jour. Temps de ménage = départ pointé − heure de fermeture.</p>
+      </section>
+      ${r.clean.rows.length ? `<details><summary>Dernières fermetures</summary><div style="overflow-x:auto"><table class="stack"><thead><tr><th>Date</th><th>Personne</th><th>Fermeture</th><th>Départ</th><th>Ménage</th></tr></thead><tbody>
+        ${r.clean.rows.slice(0, 40).map((x) => `<tr><td>${esc(shortDate(x.date))}</td><td>${esc(pname(x.user_id))}</td><td>${x.close}</td><td>${x.depart}</td><td>${durM(x.minutes)}</td></tr>`).join("")}</tbody></table></div></details>` : ""}
+    </section>
+    <section class="list"><h2>Horaires de ${esc(siteName(site.id))}</h2>
+      <section class="card"><p>Ouverture ${esc(h.ouverture || "14:30")} · fermeture :</p>
+        <p class="mute">${[1, 2, 3, 4, 5, 6, 0].map((d) => `${JOURS[d]} ${esc(h.fermeture[d] || "—")}`).join(" · ")}</p>
+        <button class="btn ghost small" data-act="hor" style="justify-self:start">Modifier les horaires</button></section>
+    </section>`;
+  actions(main, { site: (bt) => { state.statSite = bt.dataset.id; render(); }, hor: () => horairesSheet(site) });
+}
+function horairesSheet(site) {
+  const h = horairesOf(site);
+  openSheet(`<div class="row between"><h2>Horaires · ${esc(siteName(site.id))}</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <form id="hf" class="list"><label class="f">Ouverture<input type="time" name="ouverture" value="${esc(h.ouverture || "14:30")}"></label>
+    <p class="mute">Heure de fermeture de chaque soir (00:00 = minuit, 01:00 = 1 h du matin la nuit suivante).</p>
+    ${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label class="f">${JOURS[d].replace(/^./, (c) => c.toUpperCase())}<input type="time" name="f${d}" value="${esc(h.fermeture[d] || "")}"></label>`).join("")}
+    <button class="btn">Enregistrer</button></form>`, (p) => {
+    p.querySelector("#hf").onsubmit = async (e) => {
+      e.preventDefault(); const d = formData(e.target);
+      const horaires = { ouverture: d.ouverture || "14:30", fermeture: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((i) => [i, d["f" + i] || ""])) };
+      await run(() => api.updateSite(site.id, { horaires }), "Horaires enregistrés"); sites = await api.sites(); closeSheet(); render();
+    };
+  });
 }
 
 /* ---------------- Heures ---------------- */
@@ -1368,12 +1432,12 @@ function addPersonSheet() {
   });
 }
 
-const VIEWS = { fiche: viewFiche, accueil: viewAccueil, heures: viewHeures, planning: viewPlanning, messages: viewMessages, demandes: viewDemandes, equipe: viewEquipe };
+const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures: viewHeures, planning: viewPlanning, messages: viewMessages, demandes: viewDemandes, equipe: viewEquipe };
 
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.13"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.14"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
