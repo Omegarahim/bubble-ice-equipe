@@ -184,7 +184,7 @@ export class DemoApi {
   }
   async hideSent(id) { (this.db.sentHidden ||= []).push(this.me.id + ":" + id); this.save(); }
   async sent() {
-    const mine = this.db.messages.filter((m) => m.sender_id === this.me.id || this.me.role === "patron");
+    const mine = this.db.messages.filter((m) => m.sender_id === this.me.id);
     return mine.map((m) => ({ ...m, recipients: this.db.recipients.filter((r) => r.message_id === m.id) }))
       .filter((m) => m.kind !== "systeme" && !(this.db.sentHidden || []).includes(this.me.id + ":" + m.id)).sort((a, b) => b.created_at.localeCompare(a.created_at));
   }

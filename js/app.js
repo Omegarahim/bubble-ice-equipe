@@ -1024,15 +1024,15 @@ async function viewMessages(main) {
       </section>`;
     return actions(main, { ...nav, c: (b) => composeSheet(b.dataset.k) });
   }
-  // Le patron voit aussi les messages des responsables, pas ceux que les employés envoient.
+  // Chacun ne voit que les messages qu'il a lui-même envoyés.
   const cts = await api.contacts().catch(() => []);
   const who = (id) => { const c = cts.find((x) => x.id === id); return c ? `${c.prenom}${c.nom ? " " + c.nom : ""}` : pname(id); };
-  const sent = (await api.sent()).filter((m) => m.sender_id === me.id || me.role !== "patron" || person(m.sender_id)?.role !== "employe");
+  const sent = (await api.sent()).filter((m) => m.sender_id === me.id);
   main.innerHTML = `${seg}<h1>Messages envoyés</h1><section class="list">${sent.map((m) => {
     const r = m.recipients || [], lus = r.filter((x) => x.read_at).length, oui = r.filter((x) => x.reponse === "oui");
     return `<article class="item"><div class="row between"><h3>${esc(m.titre)}</h3>${tag([{ general: "Équipe", individuel: "Individuel", dispo: "Remplacement" }[m.kind] || m.kind, "info"])}</div>
       ${m.corps ? `<p class="pre">${esc(m.corps)}</p>` : ""}
-      <p class="meta">${me.role === "patron" && m.sender_nom ? "Par " + esc(m.sender_nom) + " · " : ""}${esc(ago(m.created_at))} · ${r.length} destinataire(s) · ${lus} lu(s)${m.kind === "individuel" && r[0] ? " · pour " + r.map((x) => esc(who(x.user_id))).join(", ") : ""}</p>
+      <p class="meta">${esc(ago(m.created_at))} · ${r.length} destinataire(s) · ${lus} lu(s)${m.kind === "individuel" && r[0] ? " · pour " + r.map((x) => esc(who(x.user_id))).join(", ") : ""}</p>
       ${m.kind === "dispo" ? `<p><b>Disponibles${m.ref_date ? " le " + esc(shortDate(m.ref_date)) : ""} :</b> ${oui.map((x) => esc(pname(x.user_id))).join(", ") || "<span class='mute'>pas encore de réponse positive</span>"}</p>` : ""}
       <div class="row" style="justify-content:flex-end"><button class="btn ghost small" data-act="hidesent" data-id="${m.id}">Supprimer</button></div>
     </article>`; }).join("") || `<div class="empty">Aucun message envoyé.</div>`}</section>
@@ -1264,7 +1264,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.9"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.10"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
