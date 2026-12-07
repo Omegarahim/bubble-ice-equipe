@@ -19,10 +19,12 @@ const ABT = { conge: "Congé", absence: "Absence", maladie: "Arrêt maladie" };
 const ABS = { en_attente: ["En attente", "wait"], acceptee: ["Acceptée", "ok"], refusee: ["Refusée", "no"], signalee: ["Transmis", "info"] };
 const SLOTS = [["11:00", "17:00"], ["14:00", "20:00"], ["17:00", "23:00"], ["12:00", "19:00"]];
 
-const isMgr = () => me && ["patron", "responsable"].includes(me.role);
+const isMgr = () => me && ["patron", "responsable", "admin"].includes(me.role);
+// Patron ou administrateur : voit les 3 boutiques (l'administrateur ne fait que regarder et corriger, il n'écrit qu'aux patrons).
+const isBoss = () => me && ["patron", "admin"].includes(me.role);
 // Compte administrateur (Rahim) : seulement les messages, caché de l'équipe et du planning.
 const isAdmin = () => me?.role === "admin";
-const curSite = () => (me.role === "patron" ? siteFilter : me.site_id);
+const curSite = () => (isBoss() ? siteFilter : me.site_id);
 const siteName = (id) => (sites.find((s) => s.id === id)?.nom || "").replace("Bubble Ice ", "") || "—";
 const person = (id) => people.find((p) => p.id === id) || directory.find((p) => p.id === id) || (me.id === id ? me : null);
 const pname = (id) => { const p = person(id); return p ? `${p.prenom}${p.nom ? " " + p.nom : ""}` : "—"; };
@@ -128,14 +130,13 @@ async function kickCheck() {
 }
 
 function tabsFor() {
-  if (isAdmin()) return [["messages", "Messages"]];
   return isMgr()
     ? [["accueil", "Accueil"], ["planning", "Planning"], ["heures", "Heures"], ["messages", "Messages"], ["demandes", "Demandes"], ["equipe", "Équipe"]]
     : [["accueil", "Accueil"], ["heures", "Heures"], ["planning", "Planning"], ["messages", "Messages"], ["demandes", "Demandes"]];
 }
 
 function renderShell() {
-  const switcher = me.role === "patron"
+  const switcher = isBoss()
     ? `<div class="seg" id="sites" role="group" aria-label="Boutique">${[[null, "Toutes"], ...sites.map((s) => [s.id, siteName(s.id)])]
         .map(([id, n]) => `<button data-site="${id ?? ""}" aria-pressed="${(id ?? null) === siteFilter}">${esc(n)}</button>`).join("")}</div>` : "";
   $app.innerHTML = `${api.demo ? `<div class="demo-banner">Mode démo : données d'exemple enregistrées seulement sur cet appareil.</div>` : ""}
@@ -517,7 +518,7 @@ async function accueilManager(main) {
     <section class="card hero">
       <p>${esc(longDate(d))} · ${site ? esc(sites.find((s) => s.id === site)?.nom) : "Les 3 boutiques"}</p>
       <h1>Bonjour ${esc(me.prenom)}</h1>
-      <div class="row"><button class="btn" data-act="general">Message à toute l'équipe</button><button class="btn" data-act="replace">Trouver un remplaçant</button></div>
+      ${isAdmin() ? `<p class="mute">Compte administrateur : tu vois tout ; tes messages ne partent qu'aux patrons.</p>` : `<div class="row"><button class="btn" data-act="general">Message à toute l'équipe</button><button class="btn" data-act="replace">Trouver un remplaçant</button></div>`}
     </section>
     ${pushCard()}
     <section class="stats">
@@ -836,13 +837,13 @@ async function viewPlanning(main) {
   // Lignes d'une boutique : son équipe, le patron (il peut travailler partout),
   // toute personne déjà au planning de cette boutique cette semaine, et celles ajoutées à la main.
   const rowsFor = (sid) => {
-    const ids = new Set(people.filter((p) => p.actif && (p.site_id === sid || p.role === "patron")).map((p) => p.id));
+    const ids = new Set(people.filter((p) => p.actif && p.role !== "admin" && (p.site_id === sid || p.role === "patron")).map((p) => p.id));
     sh.filter((x) => x.site_id === sid).forEach((x) => ids.add(x.user_id));
     (state.extra[sid] || []).forEach((id) => ids.add(id));
     return [...ids].map(person).filter(Boolean)
       .sort((a, b) => (a.site_id === sid ? 0 : 1) - (b.site_id === sid ? 0 : 1) || order[a.role] - order[b.role] || a.prenom.localeCompare(b.prenom));
   };
-  const others = (sid) => [...people.filter((p) => p.actif && p.role !== "admin" && (me.role === "patron" || p.role === "employe")), ...directory.filter((d) => !people.some((p) => p.id === d.id))]
+  const others = (sid) => [...people.filter((p) => p.actif && p.role !== "admin" && (isBoss() || p.role === "employe")), ...directory.filter((d) => !people.some((p) => p.id === d.id))]
     .filter((p) => !rowsFor(sid).some((r) => r.id === p.id));
   const sw = (await api.swaps().catch(() => [])).filter((w) => !site || w.site_id === site);
   main.innerHTML = `${head}<p class="mute">Touchez une case pour ajouter ou modifier un créneau. Chaque employé ne voit que le sien.</p>
@@ -947,10 +948,10 @@ function shiftSheet(uid, d, sid, list, editId = null) {
   const cur = list.find((x) => x.id === editId);
   openSheet(`<div class="row between"><h2>${esc(p.prenom)} · ${esc(shortDate(d))}</h2><button class="btn ghost small" data-close>Fermer</button></div>
     ${list.length ? `<div class="list">${list.map((x) => `<div class="shift"><span><b>${hm(x.debut)}–${hm(x.fin)}</b> ${esc(siteName(x.site_id))}${x.poste ? ` · <span class="mute">${esc(x.poste)}</span>` : ""}</span>
-      ${x.readonly || (me.role !== "patron" && x.site_id !== me.site_id) ? `<span class="mute">géré par ${esc(siteName(x.site_id))}</span>` : `<span class="row"><button type="button" class="btn ghost small" data-edit="${x.id}">Modifier</button><button type="button" class="btn danger small" data-del="${x.id}">Retirer</button></span>`}</div>`).join("")}</div>` : ""}
+      ${x.readonly || (!isBoss() && x.site_id !== me.site_id) ? `<span class="mute">géré par ${esc(siteName(x.site_id))}</span>` : `<span class="row"><button type="button" class="btn ghost small" data-edit="${x.id}">Modifier</button><button type="button" class="btn danger small" data-del="${x.id}">Retirer</button></span>`}</div>`).join("")}</div>` : ""}
     <h3>${cur ? `Modifier le créneau de ${hm(cur.debut)}` : list.length ? "Ajouter un autre créneau" : "Nouveau créneau"}</h3>
     <form id="sf" class="list">
-      <label class="f">Boutique<select name="site_id">${sites.filter((x) => isMgr() && (me.role === "patron" || x.id === me.site_id)).map((x) => `<option value="${x.id}" ${x.id === (cur?.site_id || sid) ? "selected" : ""}>${esc(siteName(x.id))}</option>`).join("")}</select></label>
+      <label class="f">Boutique<select name="site_id">${sites.filter((x) => isMgr() && (isBoss() || x.id === me.site_id)).map((x) => `<option value="${x.id}" ${x.id === (cur?.site_id || sid) ? "selected" : ""}>${esc(siteName(x.id))}</option>`).join("")}</select></label>
       <div class="chips">${SLOTS.map(([a, c]) => `<button type="button" class="chip add" data-slot="${a}|${c}">${a}–${c}</button>`).join("")}</div>
       <div class="grid2"><label class="f">Début<input type="time" name="debut" value="${hm(cur?.debut) || "11:00"}" required></label>
       <label class="f">Fin<input type="time" name="fin" value="${hm(cur?.fin) || "17:00"}" required></label></div>
@@ -1181,12 +1182,12 @@ async function viewDemandes(main) {
 const absItem = (a, mgr) => `<article class="item"><div class="row between"><h3>${esc(ABT[a.type])}${mgr ? " · " + esc(pname(a.user_id)) : ""}</h3>${tag(ABS[a.statut])}</div>
   <p>${a.date_debut === a.date_fin ? "Le " + esc(longDate(a.date_debut)) : `Du ${esc(numDate(a.date_debut))} au ${esc(numDate(a.date_fin))}`}${mgr && !curSite() ? ` · <span class="mute">${esc(siteName(a.site_id))}</span>` : ""}</p>
   ${a.motif ? `<p class="mute pre">${esc(a.motif)}</p>` : ""}${a.reponse ? `<p class="pre"><b>Réponse :</b> ${esc(a.reponse)}</p>` : ""}
-  ${mgr && a.statut === "en_attente" ? `<div class="row"><button class="btn small" data-act="acc" data-id="${a.id}">Accepter</button><button class="btn danger small" data-act="ref" data-id="${a.id}">Refuser</button></div>` : ""}
+  ${mgr && !isAdmin() && a.statut === "en_attente" ? `<div class="row"><button class="btn small" data-act="acc" data-id="${a.id}">Accepter</button><button class="btn danger small" data-act="ref" data-id="${a.id}">Refuser</button></div>` : ""}
   <p class="meta">${esc(ago(a.created_at))}</p></article>`;
 const rqItem = (r, mgr) => `<article class="item"><div class="row between"><h3>${esc(r.sujet)}</h3>${tag(RQS[r.statut])}</div>
   <p class="meta">${esc(CAT[r.categorie])}${mgr ? " · " + esc(pname(r.user_id)) + (curSite() ? "" : " · " + esc(siteName(r.site_id))) : ""} · ${r.destinataire === "patron" ? "pour le patron" : "pour le responsable"} · ${esc(ago(r.created_at))}</p>
   ${r.details ? `<p class="pre">${esc(r.details)}</p>` : ""}${r.reponse ? `<p class="pre"><b>Réponse :</b> ${esc(r.reponse)}</p>` : ""}
-  ${mgr ? `<div class="row"><button class="btn ghost small" data-act="ans" data-id="${r.id}">Répondre / changer le statut</button></div>` : ""}</article>`;
+  ${mgr && !isAdmin() ? `<div class="row"><button class="btn ghost small" data-act="ans" data-id="${r.id}">Répondre / changer le statut</button></div>` : ""}</article>`;
 
 function decide(id, statut) {
   openSheet(`<h2>${statut === "acceptee" ? "Accepter" : "Refuser"} l'absence</h2>
@@ -1215,7 +1216,7 @@ async function viewEquipe(main) {
     ${list.map((sid) => { const ppl = people.filter((p) => p.site_id === sid && !p.supprime && p.role !== "admin").sort((a, b) => order[a.role] - order[b.role] || a.prenom.localeCompare(b.prenom));
       return `<section class="list"><h2>${esc(siteName(sid))} <span class="mute">· ${ppl.filter((p) => p.actif && p.role === "employe").length} employé·e·s</span></h2>
       <table class="data stack"><thead><tr><th>Nom</th><th>Rôle</th><th>Code</th><th></th></tr></thead><tbody>
-      ${ppl.map((p) => { const can = p.id !== me.id && (me.role === "patron" || p.role === "employe");
+      ${ppl.map((p) => { const can = p.id !== me.id && (isBoss() || p.role === "employe");
         return `<tr><td><b>${esc(p.prenom)} ${esc(p.nom)}</b>${p.actif ? "" : " " + tag(["Désactivé", "no"])}</td><td>${esc(ROLE[p.role])}</td><td><code>${esc(p.code)}</code></td>
         <td>${can ? `<div class="row"><button class="btn ghost small" data-act="pin" data-id="${p.id}">Nouveau PIN</button>
           <button class="btn ${p.actif ? "danger" : "mint"} small" data-act="act" data-id="${p.id}" data-v="${p.actif ? 0 : 1}">${p.actif ? "Désactiver" : "Réactiver"}</button>
@@ -1255,7 +1256,7 @@ function addPersonSheet() {
   openSheet(`<div class="row between"><h2>Ajouter une personne</h2><button class="btn ghost small" data-close>Fermer</button></div>
     <form id="pf" class="list">
       <div class="grid2"><label class="f">Prénom<input name="prenom" required></label><label class="f">Nom<input name="nom"></label></div>
-      ${me.role === "patron" ? `<label class="f">Boutique<select name="site_id">${sites.map((s) => `<option value="${s.id}" ${s.id === site ? "selected" : ""}>${esc(siteName(s.id))}</option>`).join("")}</select></label>
+      ${isBoss() ? `<label class="f">Boutique<select name="site_id">${sites.map((s) => `<option value="${s.id}" ${s.id === site ? "selected" : ""}>${esc(siteName(s.id))}</option>`).join("")}</select></label>
       <label class="f">Rôle<select name="role"><option value="employe">Employé·e</option><option value="responsable">Responsable</option><option value="patron">Patron (mêmes droits que toi, 3 boutiques)</option></select></label>` : ""}
       <button class="btn">Créer le code d'accès</button></form>`, (p) => {
     p.querySelector("#pf").onsubmit = async (e) => {
@@ -1274,7 +1275,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.11"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.12"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

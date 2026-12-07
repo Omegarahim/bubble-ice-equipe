@@ -106,22 +106,24 @@ Deno.serve(async (req) => {
       return json(await createAccount({ prenom, nom: "", role: "admin", site_id: null }));
     }
 
-    // Toutes les autres actions : l'appelant doit être connecté, patron ou responsable.
+    // Toutes les autres actions : l'appelant doit être connecté, patron, responsable ou administrateur.
     const token = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
     const { data: who } = await admin.auth.getUser(token);
     if (!who?.user) return json({ error: "Non connecté" }, 401);
     const { data: me } = await admin.from("profiles").select("*").eq("id", who.user.id).single();
-    if (!me?.actif || !["patron", "responsable"].includes(me.role)) return json({ error: "Accès refusé" }, 403);
-    const canSite = (s: string | null) => me.role === "patron" || (s !== null && s === me.site_id);
+    if (!me?.actif || !["patron", "responsable", "admin"].includes(me.role)) return json({ error: "Accès refusé" }, 403);
+    // L'administrateur (Rahim) a les mêmes droits qu'un patron sur les comptes.
+    const boss = me.role === "patron" || me.role === "admin";
+    const canSite = (s: string | null) => boss || (s !== null && s === me.site_id);
 
     async function target(id: string) {
       const { data: t } = await admin.from("profiles").select("*").eq("id", id).single();
-      if (!t || t.id === me.id || t.role === "admin" || !canSite(t.site_id) || (me.role !== "patron" && t.role !== "employe")) throw new Error("Accès refusé");
+      if (!t || t.id === me.id || t.role === "admin" || !canSite(t.site_id) || (!boss && t.role !== "employe")) throw new Error("Accès refusé");
       return t;
     }
 
     if (body.action === "create") {
-      const role = me.role === "patron" ? body.role : "employe";
+      const role = boss ? body.role : "employe";
       // Un patron peut créer un autre patron (mêmes droits que lui : les 3 boutiques).
       if (!["patron", "responsable", "employe"].includes(role)) return json({ error: "Rôle invalide" }, 400);
       if (!canSite(body.site_id)) return json({ error: "Accès refusé" }, 403);
