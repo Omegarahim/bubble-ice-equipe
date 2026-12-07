@@ -839,3 +839,6 @@ grant execute on function public.surprise_vue() to authenticated;
 --   rq_update / ab_update : excluent my_role() = 'admin'
 --   decide_absence / answer_request : refusent l'admin
 --   send_message      : l'admin ne peut viser que 'un' (can_message => patrons) ou 'patron'
+
+-- v2026-12-07.14 : horaires des boutiques (migration sites_horaires) ; sites_patron autorise aussi l'admin.
+-- sites.horaires = {"ouverture":"14:30","fermeture":{"0":"01:00",…,"6":"02:00"}} (0 = dimanche ; après minuit = nuit suivante).
