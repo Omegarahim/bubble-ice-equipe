@@ -798,3 +798,11 @@ grant execute on function public.swaps(), public.swap_offer(uuid, text), public.
 -- Caché de l'Équipe et du planning ; ne voit que ses messages ; les patrons peuvent lui répondre.
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check check (role in ('patron','responsable','employe','admin'));
+
+-- L'expéditeur voit les destinataires de ses messages (et qui a lu), même sans gérer ces personnes (ex. compte admin).
+create or replace function public.is_sender(msg uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from messages where id = msg and sender_id = auth.uid());
+$$;
+alter policy mr_read on public.message_recipients
+  using (user_id = auth.uid() or public.manages_user(user_id) or public.is_sender(message_id));
