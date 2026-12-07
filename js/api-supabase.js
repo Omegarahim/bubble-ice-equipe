@@ -86,6 +86,8 @@ class SupabaseApi {
     const { id, valide, ...r } = row;
     ok(await this.sb.from("timesheets").upsert({ ...r, updated_at: new Date().toISOString() }, { onConflict: "user_id,work_date,site_id" }));
   }
+  // Suppression d'une feuille d'heures : patrons et administrateur seulement (règle serveur ts_remove).
+  async removeTimesheet(id) { const r = await this.sb.from("timesheets").delete().eq("id", id).select("id"); ok(r); if (!r.data?.length) throw new Error("Suppression refusée"); }
   async validateTimesheet(id, valide) { ok(await this.sb.from("timesheets").update({ valide, valide_par: valide ? this.me.id : null }).eq("id", id)); }
 
   async myShifts(from, to) {

@@ -847,7 +847,7 @@ async function heuresEquipe(main, seg, nav) {
   };
   main.innerHTML = `${seg}<div class="row between"><h1>Feuille du ${esc(numDate(d))}</h1>
       <div class="row"><button class="btn ghost small" data-act="prev" aria-label="Jour précédent">←</button><input type="date" id="tsd" value="${d}" style="width:auto"><button class="btn ghost small" data-act="next" aria-label="Jour suivant">→</button></div></div>
-    <div class="row"><button class="btn" data-act="pdf">Exporter en PDF</button>${ts.some((t) => !t.valide && t.depart) ? `<button class="btn mint" data-act="valall">Valider toutes les feuilles terminées</button>` : ""}</div>
+    <div class="row"><button class="btn" data-act="pdf">Exporter en PDF</button>${isBoss() ? `<button class="btn ghost" data-act="fillfor">+ Remplir pour un employé</button>` : ""}${ts.some((t) => !t.valide && t.depart) ? `<button class="btn mint" data-act="valall">Valider toutes les feuilles terminées</button>` : ""}</div>
     ${list.map((sid) => { const rows = sheetFor(sid), tot = sumTs(rows.filter((r) => r.t).map((r) => r.t));
       return `<section class="list"><div class="row between"><h2>${esc(sites.find((s) => s.id === sid)?.nom || siteName(sid))}</h2><span class="mute">${rows.length} personne(s) · travail ${dur(tot.trav)}</span></div>
       ${rows.length ? `<table class="data stack"><thead><tr><th>Employé</th><th>Prévu</th><th>Arrivée</th><th>Départ</th><th class="num">Sur place</th><th class="num">Travail</th><th class="num">Pause</th><th>Repas consommé</th><th></th></tr></thead><tbody>
@@ -857,7 +857,8 @@ async function heuresEquipe(main, seg, nav) {
         <td class="num">${t ? dur(presenceMinutes(t)) : ""}</td><td class="num"><b>${t ? dur(workedMinutes(t)) : ""}</b></td><td class="num">${t ? dur(pauseMinutes(t.pauses)) : ""}</td>
         <td>${t ? meals(t) : ""}${t?.note ? `<br><span class="mute">${esc(t.note)}</span>` : ""}</td>
         <td><div class="row">${t ? (t.valide ? `<button class="btn ghost small" data-act="unval" data-id="${t.id}">Annuler validation</button>` : t.depart ? `<button class="btn mint small" data-act="val" data-id="${t.id}">Valider</button>` : `<span class="mute">Départ non pointé</span>`) : ""}
-          <button class="btn ghost small" data-act="edit" data-u="${id}" data-s="${sid}">${t ? "Corriger" : "Remplir"}</button></div></td></tr>`).join("")}
+          <button class="btn ghost small" data-act="edit" data-u="${id}" data-s="${sid}">${t ? "Corriger" : "Remplir"}</button>
+          ${t && isBoss() ? `<button class="btn danger small" data-act="rmts" data-id="${t.id}" data-n="${esc(pname(id))}">Supprimer</button>` : ""}</div></td></tr>`).join("")}
       </tbody></table>` : `<div class="empty">Personne au planning et aucune feuille ce jour-là.</div>`}</section>`; }).join("")}`;
   main.querySelector("#tsd").onchange = (e) => { state.tsDate = e.target.value || today(); render(); };
   const shift = (n) => { state.tsDate = ymd(addDays(parseYmd(d), n)); render(); };
@@ -872,11 +873,37 @@ async function heuresEquipe(main, seg, nav) {
       rows: sheetFor(sid).map(({ id, t, all }) => [pname(id), all.map((x) => `${hm(x.debut)}-${hm(x.fin)}`).join(" / ") || "-", t ? services(t).map((x) => x[0]).join(" / ") || "-" : "non remplie", t ? services(t).map((x) => x[1] || "...").join(" / ") || "-" : "-",
         t ? dur(presenceMinutes(t)) : "-", t ? dur(workedMinutes(t)) : "-", t ? dur(pauseMinutes(t.pauses)) : "-", t ? t.plats || 0 : "-", t ? t.boissons || 0 : "-", t?.valide ? "oui" : "non"]),
     })).filter((s) => s.rows.length), `heures-${d}.pdf`).catch(() => toast("Export PDF impossible")),
-    edit: (b) => {
-      const id = b.dataset.u, sid = b.dataset.s, t = ts.find((x) => x.user_id === id && x.site_id === sid), p = person(id);
-      openSheet(`<div class="row between"><h2>${esc(pname(id))} · ${esc(siteName(sid))} · ${esc(shortDate(d))}</h2><button class="btn ghost small" data-close>Fermer</button></div>${tsForm(t, p?.prenom)}`,
-        (panel) => bindTsForm(panel, { user_id: id, site_id: sid, work_date: d }, () => { closeSheet(); render(); }));
-    },
+    edit: (b) => editTsSheet(b.dataset.u, b.dataset.s, d, ts.find((x) => x.user_id === b.dataset.u && x.site_id === b.dataset.s)),
+    fillfor: () => fillForSheet(d),
+    rmts: (b) => askSure("Supprimer cette feuille d'heures ?", `Êtes-vous sûr de vouloir confirmer la suppression de cette feuille d'heures (${b.dataset.n}, ${shortDate(d)}) ? Cette action est définitive.`, "Oui, supprimer",
+      async () => { await run(() => api.removeTimesheet(b.dataset.id), "Feuille d'heures supprimée"); render(); }),
+  });
+}
+
+function editTsSheet(id, sid, d, t) {
+  const p = person(id);
+  openSheet(`<div class="row between"><h2>${esc(pname(id))} · ${esc(siteName(sid))} · ${esc(shortDate(d))}</h2><button class="btn ghost small" data-close>Fermer</button></div>${tsForm(t, p?.prenom)}`,
+    (panel) => bindTsForm(panel, { user_id: id, site_id: sid, work_date: d }, () => { closeSheet(); render(); }));
+}
+// Patrons : remplir ou corriger la feuille d'un employé pour n'importe quel jour depuis le 1er décembre 2026.
+function fillForSheet(d0) {
+  const ppl = people.filter((p) => p.role !== "admin" && !p.supprime).sort((a, b) => a.prenom.localeCompare(b.prenom));
+  const d = d0 < "2026-12-01" ? "2026-12-01" : d0 > today() ? today() : d0;
+  openSheet(`<div class="row between"><h2>Remplir pour un employé</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <form id="ff" class="list">
+      <label class="f">Employé<select name="user" required><option value="">Choisir…</option>${ppl.map((p) => `<option value="${p.id}">${esc(p.prenom)}${p.nom ? " " + esc(p.nom) : ""}${p.site_id ? " · " + esc(siteName(p.site_id)) : ""}</option>`).join("")}</select></label>
+      <label class="f">Boutique<select name="site">${sites.map((s) => `<option value="${s.id}">${esc(siteName(s.id))}</option>`).join("")}</select></label>
+      <label class="f">Jour<input type="date" name="date" value="${d}" min="2026-12-01" max="${today()}" required></label>
+      <p class="mute">Si une feuille existe déjà ce jour-là dans cette boutique, elle s'ouvre pour être corrigée.</p>
+      <button class="btn">Continuer</button></form>`, (panel) => {
+    const f = panel.querySelector("#ff");
+    f.user.onchange = () => { const p = person(f.user.value); if (p?.site_id) f.site.value = p.site_id; };
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const v = formData(f);
+      const t = (await api.timesheets(v.site, v.date)).find((x) => x.user_id === v.user);
+      state.tsDate = v.date; closeSheet(); await render();
+      editTsSheet(v.user, v.site, v.date, t);
+    };
   });
 }
 
@@ -1448,7 +1475,7 @@ const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.15"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.16"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

@@ -846,3 +846,6 @@ grant execute on function public.surprise_vue() to authenticated;
 -- v2026-12-07.15 : saisie après coup par l'employé (migrations ts_self_window*) :
 -- ts_open_day(d) = d entre le 1er du mois (mois précédent pendant les 7 premiers jours) et aujourd'hui (Paris), jamais avant le 2026-12-01.
 -- ts_insert / ts_update (branche employé) exigent ts_open_day(work_date) ; les responsables et patrons ne sont pas limités.
+
+-- v2026-12-07.16 : suppression d'une feuille d'heures par un patron ou l'administrateur (migration ts_remove_patron) :
+-- policy ts_remove on timesheets for delete using (my_role() in ('patron','admin')).

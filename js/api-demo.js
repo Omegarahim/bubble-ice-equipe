@@ -129,6 +129,7 @@ export class DemoApi {
     if (ex) Object.assign(ex, row); else this.db.timesheets.push({ id: uid(), valide: false, ...row });
     this.save();
   }
+  async removeTimesheet(id) { this.guard(["patron", "admin"].includes(this.me.role)); this.db.timesheets = this.db.timesheets.filter((x) => x.id !== id); this.save(); }
   async validateTimesheet(id, valide) { const t = this.db.timesheets.find((x) => x.id === id); this.guard(this.manages(t.site_id)); t.valide = valide; this.save(); }
 
   // Planning
