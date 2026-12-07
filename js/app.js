@@ -797,26 +797,37 @@ async function viewHeures(main) {
   if (mode === "jour") return heuresEquipe(main, seg, nav);
   if (mode === "mois") return heuresMois(main, seg, nav);
 
+  // Saisie après coup : depuis le 1er du mois (et le mois précédent pendant les 7 premiers jours, pour les fermetures après minuit).
+  // Les heures dans l'appli commencent le 1er décembre 2026 (choix de Rahim) : rien avant.
+  const minDay = [ymd(new Date(new Date().getFullYear(), new Date().getMonth() - (new Date().getDate() <= 7 ? 1 : 0), 1)), "2026-12-01"].sort()[1];
+  if (state.tsDate < minDay) state.tsDate = minDay;
   const d = state.tsDate;
-  const from = ymd(addDays(new Date(), -27));
-  const daySh = await api.myShifts(d, d);
+  const from = [ymd(addDays(new Date(), -27)), minDay].sort()[0];
+  const [daySh, pastSh] = await Promise.all([api.myShifts(d, d), api.myShifts(minDay, ymd(addDays(new Date(), -1)))]);
   const choices = [...new Set([me.site_id, ...daySh.map((s) => s.site_id)].filter(Boolean))];
   const site = choices.includes(state.tsSite) ? state.tsSite : (daySh.length ? punchSite(daySh) : me.site_id);
   const [ts, hist] = await Promise.all([api.myTimesheet(d, site), api.myTimesheets(from, today())]);
   hist.sort((a, b) => b.work_date.localeCompare(a.work_date));
+  // Journées prévues au planning mais sans feuille : à compléter.
+  const missing = [...new Map(pastSh.filter((s) => !hist.some((t) => t.work_date === s.work_date && t.site_id === s.site_id))
+    .sort((a, b) => a.work_date.localeCompare(b.work_date) || a.debut.localeCompare(b.debut)).map((s) => [s.work_date + s.site_id, s])).values()];
   const weekStart = ymd(mondayOf(new Date()));
   const week = hist.filter((t) => t.work_date >= weekStart).reduce((s, t) => s + workedMinutes(t), 0);
   main.innerHTML = `${seg}<h1>Ma feuille d'heures</h1>
-    <section class="card"><div class="grid2"><label class="f">Jour<input type="date" id="tsd" value="${d}" max="${today()}"></label>
+    <section class="card"><div class="grid2"><label class="f">Jour<input type="date" id="tsd" value="${d}" min="${minDay}" max="${today()}"></label>
       ${choices.length > 1 ? `<label class="f">Boutique<select id="tss">${choices.map((c) => `<option value="${c}" ${c === site ? "selected" : ""}>${esc(siteName(c))}</option>`).join("")}</select></label>`
         : `<p class="f">Boutique<b>${esc(siteName(site))}</b></p>`}</div>
+      ${d < today() ? `<p class="mute">Journée passée : remplis ton arrivée, ton départ et tes pauses, puis enregistre. Ton responsable la validera.</p>` : ""}
       ${tsForm(ts)}</section>
-    <section class="list"><div class="row between"><h2>4 dernières semaines</h2><span class="mute">Cette semaine : <b>${dur(week)}</b></span></div>
+    ${missing.length ? `<section class="list"><h2>Journées à compléter</h2><p class="mute">Tu étais au planning ces jours-là, mais ta feuille n'est pas remplie. Touche un jour pour la compléter.</p>
+      <div class="row" style="flex-wrap:wrap">${missing.map((s) => `<button class="btn ghost small" data-act="pick" data-d="${s.work_date}" data-s="${s.site_id}">${esc(shortDate(s.work_date))} · ${hm(s.debut)}–${hm(s.fin)}${s.site_id !== me.site_id ? " · " + esc(siteName(s.site_id)) : ""}</button>`).join("")}</div></section>` : ""}
+    <p class="mute">Une journée oubliée qui n'est pas dans le planning ? Choisis sa date en haut (depuis le ${esc(numDate(minDay))}).</p>
+    <section class="list"><div class="row between"><h2>Mes journées</h2><span class="mute">Cette semaine : <b>${dur(week)}</b></span></div>
       ${hist.length ? `<table class="data stack"><thead><tr><th>Jour</th><th>Boutique</th><th>Arrivée</th><th>Départ</th><th class="num">Sur place</th><th class="num">Travail</th><th class="num">Pause</th><th>Repas</th><th>Statut</th></tr></thead><tbody>
       ${hist.map((t) => `<tr><td><a href="#heures" data-act="pick" data-d="${t.work_date}" data-s="${t.site_id}">${esc(shortDate(t.work_date))}</a></td><td>${esc(siteName(t.site_id))}</td><td>${services(t).map((x) => x[0]).join("<br>")}</td><td>${services(t).map((x) => x[1]).join("<br>")}</td>
         <td class="num">${dur(presenceMinutes(t))}</td><td class="num"><b>${dur(workedMinutes(t))}</b></td><td class="num">${dur(pauseMinutes(t.pauses))}</td><td>${meals(t)}</td>
         <td>${t.valide ? tag(["Validée", "ok"]) : tag(["À valider", "wait"])}</td></tr>`).join("")}
-      </tbody></table>` : `<div class="empty">Aucune feuille remplie ces 4 dernières semaines.</div>`}</section>`;
+      </tbody></table>` : `<div class="empty">Aucune feuille remplie pour l'instant.</div>`}</section>`;
   main.querySelector("#tsd").onchange = (e) => { state.tsDate = e.target.value || today(); render(); };
   main.querySelector("#tss")?.addEventListener("change", (e) => { state.tsSite = e.target.value; render(); });
   bindTsForm(main, { user_id: me.id, site_id: site, work_date: d }, render);
@@ -1437,7 +1448,7 @@ const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.14"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.15"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

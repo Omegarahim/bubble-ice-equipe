@@ -842,3 +842,7 @@ grant execute on function public.surprise_vue() to authenticated;
 
 -- v2026-12-07.14 : horaires des boutiques (migration sites_horaires) ; sites_patron autorise aussi l'admin.
 -- sites.horaires = {"ouverture":"14:30","fermeture":{"0":"01:00",…,"6":"02:00"}} (0 = dimanche ; après minuit = nuit suivante).
+
+-- v2026-12-07.15 : saisie après coup par l'employé (migrations ts_self_window*) :
+-- ts_open_day(d) = d entre le 1er du mois (mois précédent pendant les 7 premiers jours) et aujourd'hui (Paris), jamais avant le 2026-12-01.
+-- ts_insert / ts_update (branche employé) exigent ts_open_day(work_date) ; les responsables et patrons ne sont pas limités.
