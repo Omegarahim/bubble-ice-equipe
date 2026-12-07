@@ -110,8 +110,11 @@ class SupabaseApi {
     let q = this.sb.from("messages").select("*, recipients:message_recipients(user_id, read_at, reponse)").neq("kind", "systeme")
       .order("created_at", { ascending: false }).limit(60);
     if (this.me.role !== "patron") q = q.eq("sender_id", this.me.id);
-    return ok(await q);
+    const [list, hid] = [ok(await q), ok(await this.sb.from("sent_hidden").select("message_id"))];
+    const h = new Set(hid.map((x) => x.message_id));
+    return list.filter((m) => !h.has(m.id));
   }
+  async hideSent(id) { ok(await this.sb.from("sent_hidden").upsert({ user_id: this.me.id, message_id: id })); }
   async free(date, site) {
     const [people, sh, ab] = await Promise.all([
       this.people(this.me.role === "responsable" ? this.me.site_id : site),

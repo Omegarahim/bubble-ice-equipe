@@ -579,3 +579,16 @@ end $$;
 revoke execute on function public.recap_hook() from public, anon, authenticated;
 -- select cron.schedule('recap-hebdo-ete', '0 5 * * 0', 'select public.recap_hook()');
 -- select cron.schedule('recap-hebdo-hiver', '0 6 * * 0', 'select public.recap_hook()');
+
+-- « Supprimer » dans Envoyés (demande Rahim) : masque le message pour moi seulement ;
+-- les destinataires le gardent.
+create table if not exists public.sent_hidden (
+  user_id    uuid not null references public.profiles(id) on delete cascade default auth.uid(),
+  message_id uuid not null references public.messages(id) on delete cascade,
+  primary key (user_id, message_id)
+);
+alter table public.sent_hidden enable row level security;
+drop policy if exists sent_hidden_own on public.sent_hidden;
+create policy sent_hidden_own on public.sent_hidden for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+grant select, insert, delete on public.sent_hidden to authenticated;

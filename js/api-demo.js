@@ -150,10 +150,11 @@ export class DemoApi {
   async markRead(id) { const r = this.rec(id); if (r && !r.read_at) { r.read_at = new Date().toISOString(); this.save(); } }
   async hideMessage(id) { const r = this.rec(id); if (r) { r.masque = true; r.read_at ||= new Date().toISOString(); this.save(); } }
   async answerDispo(id, rep) { const r = this.rec(id); r.reponse = rep; r.read_at ||= new Date().toISOString(); this.save(); }
+  async hideSent(id) { (this.db.sentHidden ||= []).push(this.me.id + ":" + id); this.save(); }
   async sent() {
     const mine = this.db.messages.filter((m) => m.sender_id === this.me.id || this.me.role === "patron");
     return mine.map((m) => ({ ...m, recipients: this.db.recipients.filter((r) => r.message_id === m.id) }))
-      .filter((m) => m.kind !== "systeme").sort((a, b) => b.created_at.localeCompare(a.created_at));
+      .filter((m) => m.kind !== "systeme" && !(this.db.sentHidden || []).includes(this.me.id + ":" + m.id)).sort((a, b) => b.created_at.localeCompare(a.created_at));
   }
   freeOn(date, site) {
     return this.db.people.filter((p) => p.actif && p.role === "employe" && this.manages(p.site_id) && (!site || p.site_id === site)

@@ -928,8 +928,10 @@ async function viewMessages(main) {
       ${m.corps ? `<p class="pre">${esc(m.corps)}</p>` : ""}
       <p class="meta">${me.role === "patron" && m.sender_nom ? "Par " + esc(m.sender_nom) + " · " : ""}${esc(ago(m.created_at))} · ${r.length} destinataire(s) · ${lus} lu(s)${m.kind === "individuel" && r[0] ? " · pour " + r.map((x) => esc(who(x.user_id))).join(", ") : ""}</p>
       ${m.kind === "dispo" ? `<p><b>Disponibles${m.ref_date ? " le " + esc(shortDate(m.ref_date)) : ""} :</b> ${oui.map((x) => esc(pname(x.user_id))).join(", ") || "<span class='mute'>pas encore de réponse positive</span>"}</p>` : ""}
-    </article>`; }).join("") || `<div class="empty">Aucun message envoyé.</div>`}</section>`;
-  actions(main, nav);
+      <div class="row" style="justify-content:flex-end"><button class="btn ghost small" data-act="hidesent" data-id="${m.id}">Supprimer</button></div>
+    </article>`; }).join("") || `<div class="empty">Aucun message envoyé.</div>`}</section>
+    ${sent.length ? `<p class="mute">« Supprimer » retire le message de ta liste seulement : les destinataires le gardent.</p>` : ""}`;
+  actions(main, { ...nav, hidesent: async (b) => { await run(() => api.hideSent(b.dataset.id), "Message retiré de ta liste"); render(); } });
 }
 
 async function composeSheet(kind, pre = {}) {
@@ -1155,7 +1157,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.3"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.4"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
