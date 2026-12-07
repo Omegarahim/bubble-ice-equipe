@@ -806,3 +806,17 @@ language sql stable security definer set search_path = public as $$
 $$;
 alter policy mr_read on public.message_recipients
   using (user_id = auth.uid() or public.manages_user(user_id) or public.is_sender(message_id));
+
+-- Pastille de l'icône (fonction push) : messages non lus + absences et demandes à traiter.
+create or replace function public.badge_count(u uuid) returns int
+language sql stable security definer set search_path = public as $$
+  with me as (select * from profiles where id = u)
+  select (
+    (select count(*) from message_recipients r where r.user_id = u and r.read_at is null and not coalesce(r.masque, false))
+    + coalesce((select count(*) from absences a, me where me.role in ('patron','responsable') and a.statut = 'en_attente' and a.user_id <> u
+                and (me.role = 'patron' or a.site_id = me.site_id)), 0)
+    + coalesce((select count(*) from requests q, me where me.role in ('patron','responsable') and q.statut = 'ouverte' and q.user_id <> u
+                and (me.role = 'patron' or q.site_id = me.site_id)), 0)
+  )::int;
+$$;
+revoke execute on function public.badge_count(uuid) from public, anon, authenticated;

@@ -154,6 +154,8 @@ async function refreshBadges() {
   }
   const set = (k, n) => { const d = document.querySelector(`[data-dot="${k}"]`); if (d) { d.hidden = !n; d.textContent = n; } };
   set("messages", unread); set("demandes", pending);
+  // Pastille sur l'icône de l'appli (écran d'accueil du téléphone), comme WhatsApp.
+  try { const n = unread + pending; if (navigator.setAppBadge) n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } catch {}
 }
 
 // Sur téléphone, les tableaux .stack s'affichent en fiches : chaque case reprend le titre de sa colonne.
@@ -456,7 +458,7 @@ function settingsSheet() {
       closeSheet(); composeSheet("un", { user: a.id, admin: true });
     });
     p.querySelector("[data-tuto]").onclick = () => { closeSheet(); openTuto(false); };
-    p.querySelector("[data-logout]").onclick = async () => { await pushOff(); await api.logout(); location.hash = ""; location.reload(); };
+    p.querySelector("[data-logout]").onclick = async () => { try { navigator.clearAppBadge?.(); } catch {} await pushOff(); await api.logout(); location.hash = ""; location.reload(); };
   });
 }
 
@@ -1235,7 +1237,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.7"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.8"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
@@ -1276,7 +1278,7 @@ if ("serviceWorker" in navigator) {
   } catch {}
 }
 checkUpdate();
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkUpdate(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { checkUpdate(); if (me) refreshBadges().catch(() => {}); } });
 window.addEventListener("pageshow", (e) => { if (e.persisted) checkUpdate(); });
 setInterval(checkUpdate, 5 * 60 * 1000);
 boot();

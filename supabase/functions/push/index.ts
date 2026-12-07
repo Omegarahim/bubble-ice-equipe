@@ -41,12 +41,19 @@ async function person(id: string) {
 async function deliver(cfg: Cfg, sends: { users: string[]; note: Note }[]) {
   webpush.setVapidDetails("mailto:notifications@bubble-ice.app", cfg.vapid_public!, cfg.vapid_private!);
   let ok = 0, gone = 0;
+  // Pastille sur l'icône de l'appli : messages non lus + demandes à traiter (comme dans l'appli).
+  const badges = new Map<string, number>();
+  const badge = async (u: string) => {
+    if (!badges.has(u)) { const { data } = await admin.rpc("badge_count", { u }); badges.set(u, Number(data) || 0); }
+    return badges.get(u)!;
+  };
   for (const { users, note } of sends) {
     if (!users.length) continue;
     const { data: subs } = await admin.from("push_subscriptions").select("*").in("user_id", users);
     for (const s of subs ?? []) {
       try {
-        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(note), { TTL: 86400, urgency: "high" });
+        const payload = JSON.stringify({ ...note, badge: await badge(s.user_id) });
+        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 86400, urgency: "high" });
         ok++;
       } catch (e) {
         const code = (e as { statusCode?: number }).statusCode;

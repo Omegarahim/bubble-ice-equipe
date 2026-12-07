@@ -1,6 +1,6 @@
 // Service worker : garde l'appli disponible même avec un réseau faible.
 // Les données (heures, planning…) viennent toujours du serveur ; seuls les fichiers de l'appli sont mis en cache.
-const CACHE = "bubble-ice-v27";
+const CACHE = "bubble-ice-v28";
 const FILES = ["./", "index.html", "styles.css", "manifest.webmanifest", "js/config.js", "js/app.js", "js/util.js",
   "js/api-demo.js", "js/api-supabase.js", "js/tuto.js", "icons/logo.png", "icons/icon-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" }))))); self.skipWaiting(); });
@@ -24,9 +24,13 @@ self.addEventListener("fetch", (e) => {
 self.addEventListener("push", (e) => {
   let n = {};
   try { n = e.data ? e.data.json() : {}; } catch { n = { title: "Bubble Ice", body: e.data ? e.data.text() : "" }; }
-  e.waitUntil(self.registration.showNotification(n.title || "Bubble Ice", {
-    body: n.body || "", icon: "icons/icon-192.png", badge: "icons/icon-192.png", tag: n.tag, data: { url: n.url || "#accueil" },
-  }));
+  e.waitUntil(Promise.all([
+    self.registration.showNotification(n.title || "Bubble Ice", {
+      body: n.body || "", icon: "icons/icon-192.png", badge: "icons/icon-192.png", tag: n.tag, data: { url: n.url || "#accueil" },
+    }),
+    // Pastille sur l'icône (iPhone : appli ajoutée à l'écran d'accueil, iOS 16.4 ou plus).
+    typeof n.badge === "number" && self.navigator.setAppBadge ? self.navigator.setAppBadge(n.badge).catch(() => {}) : null,
+  ]));
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
