@@ -662,7 +662,6 @@ begin
   into items
   from todo t join ins on ins.shift_id = t.id and ins.kind = t.kind;
   perform push_notes(items);
-  delete from rappels_envoyes where sent_at < now() - interval '3 days';
 end $$;
 revoke execute on function public.rappels_pointage() from public, anon, authenticated;
 
