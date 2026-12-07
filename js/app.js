@@ -12,14 +12,16 @@ const $toast = document.getElementById("toast");
 let api, me, sites = [], people = [], directory = [], siteFilter = null, unread = 0, pending = 0, view = "accueil";
 const state = { tsSite: null, extra: {}, week: mondayOf(new Date()), tsDate: today(), tsMode: "jour", month: today().slice(0, 7), msgTab: null, dmTab: "traiter", monthEmp: null };
 
-const ROLE = { patron: "Patron", responsable: "Responsable", employe: "Employé·e" };
+const ROLE = { patron: "Patron", responsable: "Responsable", employe: "Employé·e", admin: "Administrateur" };
 const CAT = { materiel: "Matériel", tenue: "Tenue / t-shirt", probleme: "Problème", autre: "Autre" };
 const RQS = { ouverte: ["Ouverte", "wait"], en_cours: ["En cours", "info"], traitee: ["Traitée", "ok"] };
 const ABT = { conge: "Congé", absence: "Absence", maladie: "Arrêt maladie" };
 const ABS = { en_attente: ["En attente", "wait"], acceptee: ["Acceptée", "ok"], refusee: ["Refusée", "no"], signalee: ["Transmis", "info"] };
 const SLOTS = [["11:00", "17:00"], ["14:00", "20:00"], ["17:00", "23:00"], ["12:00", "19:00"]];
 
-const isMgr = () => me && me.role !== "employe";
+const isMgr = () => me && ["patron", "responsable"].includes(me.role);
+// Compte administrateur (Rahim) : seulement les messages, caché de l'équipe et du planning.
+const isAdmin = () => me?.role === "admin";
 const curSite = () => (me.role === "patron" ? siteFilter : me.site_id);
 const siteName = (id) => (sites.find((s) => s.id === id)?.nom || "").replace("Bubble Ice ", "") || "—";
 const person = (id) => people.find((p) => p.id === id) || directory.find((p) => p.id === id) || (me.id === id ? me : null);
@@ -83,7 +85,7 @@ async function start() {
   pushRefresh();
   window.addEventListener("hashchange", route);
   await openFromNotification();
-  if (!(await api.tutoSeen())) openTuto(true);
+  if (!isAdmin() && !(await api.tutoSeen())) openTuto(true);
   route();
   setInterval(kickCheck, 30 * 1000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") kickCheck(); });
@@ -99,6 +101,7 @@ async function kickCheck() {
 }
 
 function tabsFor() {
+  if (isAdmin()) return [["messages", "Messages"]];
   return isMgr()
     ? [["accueil", "Accueil"], ["planning", "Planning"], ["heures", "Heures"], ["messages", "Messages"], ["demandes", "Demandes"], ["equipe", "Équipe"]]
     : [["accueil", "Accueil"], ["heures", "Heures"], ["planning", "Planning"], ["messages", "Messages"], ["demandes", "Demandes"]];
@@ -112,7 +115,7 @@ function renderShell() {
   <div class="shell">
     <header class="top">
       <div class="brand">${LOGO}<span>Bubble Ice</span></div>
-      <div class="who"><b>${esc(me.prenom)}</b>${esc(ROLE[me.role])}${me.role === "patron" ? "" : " · " + esc(siteName(me.site_id))}</div>
+      <div class="who"><b>${esc(me.prenom)}</b>${esc(ROLE[me.role])}${["patron", "admin"].includes(me.role) ? "" : " · " + esc(siteName(me.site_id))}</div>
       <button class="iconbtn" id="settings" aria-label="Paramètres" title="Paramètres">${icon("settings")}</button>
       ${switcher ? `<div style="flex-basis:100%">${switcher}</div>` : ""}
     </header>
@@ -137,7 +140,7 @@ function route() {
     if (h === "demandes" && ["traiter", "historique", "moi"].includes(sub)) state.dmTab = sub;
     history.replaceState(null, "", "#" + h);
   }
-  view = tabsFor().some(([k]) => k === h) ? h : "accueil";
+  view = tabsFor().some(([k]) => k === h) ? h : tabsFor()[0][0];
   document.querySelectorAll("nav.tabs a").forEach((a) => a.dataset.tab === view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   render();
 }
@@ -219,7 +222,8 @@ function bootstrapSheet() {
       <label class="f">Prénom du patron<input name="prenom" value="Noufel" required></label>
       <label class="f">Boutique principale<select name="site_id"><option value="roubaix">Roubaix</option><option value="lille">Lille</option><option value="lens">Lens</option></select></label>
       <button class="btn">Créer le compte patron</button>
-      <button type="button" class="btn ghost" id="rp">Le patron a perdu son code ou son PIN</button></form>`, (p) => {
+      <button type="button" class="btn ghost" id="rp">Le patron a perdu son code ou son PIN</button>
+      <button type="button" class="btn ghost" id="adm">Compte administrateur (Rahim) : créer ou nouveau PIN</button></form>`, (p) => {
     const f = p.querySelector("#bf");
     f.onsubmit = async (e) => {
       e.preventDefault();
@@ -230,6 +234,11 @@ function bootstrapSheet() {
       if (!f.secret.value) return toast("Entre d'abord le code d'installation");
       const r = await run(() => api.resetPatron(f.secret.value));
       showCode(r, "Nouveau PIN du patron");
+    };
+    p.querySelector("#adm").onclick = async () => {
+      if (!f.secret.value) return toast("Entre d'abord le code d'installation");
+      const r = await run(() => api.adminAccount(f.secret.value));
+      showCode(r, r.existing ? "Nouveau PIN du compte administrateur" : "Compte administrateur créé");
     };
   });
 }
@@ -798,7 +807,7 @@ async function viewPlanning(main) {
     return [...ids].map(person).filter(Boolean)
       .sort((a, b) => (a.site_id === sid ? 0 : 1) - (b.site_id === sid ? 0 : 1) || order[a.role] - order[b.role] || a.prenom.localeCompare(b.prenom));
   };
-  const others = (sid) => [...people.filter((p) => p.actif && (me.role === "patron" || p.role === "employe")), ...directory.filter((d) => !people.some((p) => p.id === d.id))]
+  const others = (sid) => [...people.filter((p) => p.actif && p.role !== "admin" && (me.role === "patron" || p.role === "employe")), ...directory.filter((d) => !people.some((p) => p.id === d.id))]
     .filter((p) => !rowsFor(sid).some((r) => r.id === p.id));
   const sw = (await api.swaps().catch(() => [])).filter((w) => !site || w.site_id === site);
   main.innerHTML = `${head}<p class="mute">Touchez une case pour ajouter ou modifier un créneau. Chaque employé ne voit que le sien.</p>
@@ -952,6 +961,15 @@ async function viewMessages(main) {
     if (unreadIds.length) setTimeout(async () => { for (const id of unreadIds) await api.markRead(id); refreshBadges(); }, 1500);
     return;
   }
+  if (tab === "envoyer" && isAdmin()) {
+    main.innerHTML = `${seg}<h1>Envoyer un message</h1>
+      <p class="mute">Compte administrateur : les patrons reçoivent le message et une notification, et peuvent te répondre.</p>
+      <section class="grid2">
+        <button class="card hero" data-act="c" data-k="patron" style="text-align:left;cursor:pointer"><h3>À tous les patrons</h3><p class="mute">Infos de mise à jour, maintenance…</p></button>
+        <button class="card" data-act="c" data-k="un" style="text-align:left;cursor:pointer"><h3>À une personne</h3><p class="mute">Un patron, ou quelqu'un qui t'a écrit.</p></button>
+      </section>`;
+    return actions(main, { ...nav, c: (b) => composeSheet(b.dataset.k) });
+  }
   if (tab === "envoyer" && !isMgr()) {
     main.innerHTML = `${seg}<h1>Envoyer un message</h1>
       <p class="mute">Ton message arrive dans l'appli du destinataire. Il est prévenu sur son téléphone.</p>
@@ -993,16 +1011,16 @@ async function composeSheet(kind, pre = {}) {
   if (kind === "un") {
     try { ppl = await api.contacts(); } catch (e) { return toast(e.message); }
     // Patron sur une boutique : ses contacts de cette boutique, plus les patrons et la personne à qui il répond.
-    if (me.role === "patron" && site && !pre.user) ppl = ppl.filter((p) => p.role === "patron" || p.site_id === site);
+    if (me.role === "patron" && site && !pre.user) ppl = ppl.filter((p) => ["patron", "admin"].includes(p.role) || p.site_id === site);
   }
-  const groups = [["patron", "Patrons"], ["responsable", "Responsables"], ["employe", "Employés"]]
+  const groups = [["admin", "Administrateur"], ["patron", "Patrons"], ["responsable", "Responsables"], ["employe", "Employés"]]
     .map(([r, l]) => [l, ppl.filter((p) => p.role === r)]).filter(([, l]) => l.length);
-  const opt = (p) => `<option value="${p.id}" ${p.id === pre.user ? "selected" : ""}>${esc(p.prenom)}${p.nom ? " " + esc(p.nom) : ""}${p.role === "patron" ? "" : " · " + esc(siteName(p.site_id))}</option>`;
+  const opt = (p) => `<option value="${p.id}" ${p.id === pre.user ? "selected" : ""}>${esc(p.prenom)}${p.nom ? " " + esc(p.nom) : ""}${["patron", "admin"].includes(p.role) ? "" : " · " + esc(siteName(p.site_id))}</option>`;
   const scope = me.role === "patron"
     ? `<label class="f">Boutique<select name="site"><option value="">Les 3 boutiques</option>${sites.map((s) => `<option value="${s.id}" ${s.id === site ? "selected" : ""}>${esc(siteName(s.id))}</option>`).join("")}</select></label>` : "";
   const tmr = ymd(addDays(new Date(), 1));
   const title = { un: pre.user ? "Répondre" : "Message à une personne", site: "Message à toute l'équipe", libres: "Trouver un remplaçant",
-    responsable: "Message à mon responsable", patron: "Message au patron" }[kind];
+    responsable: "Message à mon responsable", patron: isAdmin() ? "Message à tous les patrons" : "Message au patron" }[kind];
   openSheet(`<div class="row between"><h2>${title}</h2><button class="btn ghost small" data-close>Fermer</button></div>
     <form id="cf" class="list">
       ${kind === "un" ? (ppl.length ? `<label class="f">Destinataire<select name="user" required>${groups.map(([l, list]) => `<optgroup label="${l}">${list.map(opt).join("")}</optgroup>`).join("")}</select></label>`
@@ -1148,7 +1166,7 @@ async function viewEquipe(main) {
   const order = { patron: 0, responsable: 1, employe: 2 };
   main.innerHTML = `<div class="row between"><h1>Équipe</h1><button class="btn" data-act="add">Ajouter une personne</button></div>
     <p class="mute">Chaque personne se connecte avec son code et son PIN. Toi seul·e vois les codes ; le PIN n'est montré qu'à la création.</p>
-    ${list.map((sid) => { const ppl = people.filter((p) => p.site_id === sid && !p.supprime).sort((a, b) => order[a.role] - order[b.role] || a.prenom.localeCompare(b.prenom));
+    ${list.map((sid) => { const ppl = people.filter((p) => p.site_id === sid && !p.supprime && p.role !== "admin").sort((a, b) => order[a.role] - order[b.role] || a.prenom.localeCompare(b.prenom));
       return `<section class="list"><h2>${esc(siteName(sid))} <span class="mute">· ${ppl.filter((p) => p.actif && p.role === "employe").length} employé·e·s</span></h2>
       <table class="data stack"><thead><tr><th>Nom</th><th>Rôle</th><th>Code</th><th></th></tr></thead><tbody>
       ${ppl.map((p) => { const can = p.id !== me.id && (me.role === "patron" || p.role === "employe");
@@ -1210,7 +1228,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.5"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.6"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

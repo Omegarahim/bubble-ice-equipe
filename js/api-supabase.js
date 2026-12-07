@@ -167,4 +167,5 @@ class SupabaseApi {
   }
   async bootstrap(p) { return this.fn({ action: "bootstrap", ...p }); }
   async resetPatron(secret) { return this.fn({ action: "reset_patron", secret }); }
+  async adminAccount(secret) { return this.fn({ action: "admin", secret }); }
 }

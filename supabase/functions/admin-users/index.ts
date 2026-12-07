@@ -1,6 +1,6 @@
 // Fonction Supabase "admin-users" : création des comptes, codes et PIN.
 // Elle seule détient la clé service ; l'appli ne l'a jamais.
-// Actions : bootstrap (premier compte patron), reset_patron, create, reset_pin, set_active, delete.
+// Actions : bootstrap (premier compte patron), reset_patron, admin (compte administrateur de Rahim), create, reset_pin, set_active, delete.
 // verify_jwt est désactivé : la fonction vérifie elle-même la session (getUser) ou le secret d'installation.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -34,7 +34,7 @@ async function newCode(prefix: string) {
 }
 
 async function createAccount(p: { prenom: string; nom: string; role: string; site_id: string | null }) {
-  const prefix = p.role === "patron" ? "PAT" : PREFIX[p.site_id ?? ""];
+  const prefix = p.role === "admin" ? "ADM" : p.role === "patron" ? "PAT" : PREFIX[p.site_id ?? ""];
   if (!prefix) throw new Error("Boutique inconnue");
   const code = await newCode(prefix);
   const pin = digits(6);
@@ -90,17 +90,33 @@ Deno.serve(async (req) => {
       return json({ code: p.code, pin });
     }
 
+    // Compte administrateur (Rahim) : caché de l'équipe et du planning, reçoit les réponses aux messages de mise à jour.
+    // Avec la phrase d'installation : crée le compte, ou donne un nouveau PIN s'il existe déjà.
+    if (body.action === "admin") {
+      if (!BOOT || body.secret !== BOOT) return json({ error: "Code d'installation incorrect" }, 403);
+      const { data: a } = await admin.from("profiles").select("*").eq("role", "admin").order("created_at").limit(1).maybeSingle();
+      if (a) {
+        const pin = digits(6);
+        const { error } = await admin.auth.admin.updateUserById(a.id, { password: pin, ban_duration: "none" });
+        if (error) throw error;
+        await admin.from("profiles").update({ actif: true, supprime: false }).eq("id", a.id);
+        return json({ code: a.code, pin, existing: true });
+      }
+      const prenom = (body.prenom ?? "").trim() || "Rahim (Administrateur)";
+      return json(await createAccount({ prenom, nom: "", role: "admin", site_id: null }));
+    }
+
     // Toutes les autres actions : l'appelant doit être connecté, patron ou responsable.
     const token = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
     const { data: who } = await admin.auth.getUser(token);
     if (!who?.user) return json({ error: "Non connecté" }, 401);
     const { data: me } = await admin.from("profiles").select("*").eq("id", who.user.id).single();
-    if (!me?.actif || me.role === "employe") return json({ error: "Accès refusé" }, 403);
+    if (!me?.actif || !["patron", "responsable"].includes(me.role)) return json({ error: "Accès refusé" }, 403);
     const canSite = (s: string | null) => me.role === "patron" || (s !== null && s === me.site_id);
 
     async function target(id: string) {
       const { data: t } = await admin.from("profiles").select("*").eq("id", id).single();
-      if (!t || t.id === me.id || !canSite(t.site_id) || (me.role !== "patron" && t.role !== "employe")) throw new Error("Accès refusé");
+      if (!t || t.id === me.id || t.role === "admin" || !canSite(t.site_id) || (me.role !== "patron" && t.role !== "employe")) throw new Error("Accès refusé");
       return t;
     }
 

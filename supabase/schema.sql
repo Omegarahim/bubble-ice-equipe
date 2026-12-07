@@ -793,3 +793,8 @@ revoke execute on function public.swaps(), public.swap_offer(uuid, text), public
 grant execute on function public.swaps(), public.swap_offer(uuid, text), public.swap_take(uuid),
   public.swap_decide(uuid, boolean), public.swap_cancel(uuid) to authenticated;
 -- select cron.schedule('rappels-pointage', '*/5 * * * *', 'select public.rappels_pointage()');
+
+-- Compte administrateur (Rahim) : rôle 'admin', créé via admin-users action "admin" (BOOTSTRAP_SECRET).
+-- Caché de l'Équipe et du planning ; ne voit que ses messages ; les patrons peuvent lui répondre.
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check check (role in ('patron','responsable','employe','admin'));
