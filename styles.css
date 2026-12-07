@@ -195,3 +195,9 @@ td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-n
 .tuto-dots span.on{background:var(--brand);width:18px;border-radius:4px}
 .tuto-nav{display:flex;justify-content:space-between;gap:10px;margin-top:6px}
 .tuto-nav .btn{min-width:130px}
+
+/* Feuille mensuelle d'un employé */
+@media(min-width:601px){table.data tr.subtotal td{border-top:2px solid var(--line);background:var(--soft)}}
+#empsheet h3{color:var(--brand-deep)}
+@media(max-width:600px){ table.stack tr.subtotal{background:var(--soft);border-radius:12px;padding-inline:10px} table.stack tr.subtotal td:first-child{padding-inline-start:0;font-size:16px} }
+#empsheet{scroll-margin-top:140px}

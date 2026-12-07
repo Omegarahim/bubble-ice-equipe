@@ -33,9 +33,10 @@ function seed() {
   const monday = addDays(today, -((today.getDay() + 6) % 7));
   const shifts = [];
   people.filter((p) => p.role !== "patron").forEach((p, i) => {
-    for (let d = 0; d < 14; d++) {
-      if ((i + d) % 7 === 2 || (i * 3 + d) % 7 === 5) continue; // 2 jours de repos
-      const [debut, fin] = SLOTS[(i + d) % SLOTS.length];
+    for (let d = -7; d < 14; d++) { // semaine dernière, celle-ci et la suivante
+      const md = (x, n) => ((x % n) + n) % n;
+      if (md(i + d, 7) === 2 || md(i * 3 + d, 7) === 5) continue; // 2 jours de repos
+      const [debut, fin] = SLOTS[md(i + d, SLOTS.length)];
       shifts.push({ id: uid(), user_id: p.id, site_id: p.site_id, work_date: ymd(addDays(monday, d)), debut, fin, poste: d % 3 ? "Comptoir" : "Préparation" });
     }
   });

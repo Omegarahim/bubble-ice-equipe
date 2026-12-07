@@ -10,7 +10,7 @@ const $sheet = document.getElementById("sheet");
 const $toast = document.getElementById("toast");
 
 let api, me, sites = [], people = [], directory = [], siteFilter = null, unread = 0, pending = 0, view = "accueil";
-const state = { tsSite: null, extra: {}, week: mondayOf(new Date()), tsDate: today(), tsMode: "jour", month: today().slice(0, 7), msgTab: null, dmTab: "traiter" };
+const state = { tsSite: null, extra: {}, week: mondayOf(new Date()), tsDate: today(), tsMode: "jour", month: today().slice(0, 7), msgTab: null, dmTab: "traiter", monthEmp: null };
 
 const ROLE = { patron: "Patron", responsable: "Responsable", employe: "Employé·e" };
 const CAT = { materiel: "Matériel", tenue: "Tenue / t-shirt", probleme: "Problème", autre: "Autre" };
@@ -646,11 +646,19 @@ async function heuresEquipe(main, seg, nav) {
 
 // Mensuel : mêmes informations que la feuille du jour, en totaux par employé et par boutique.
 async function heuresMois(main, seg, nav) {
+  // Patrons et responsables : le mois en cours et le mois précédent.
+  const now = new Date(), cur = ymd(now).slice(0, 7), prev = ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7);
+  if (![cur, prev].includes(state.month)) state.month = cur;
   const site = curSite(), [y, m] = state.month.split("-").map(Number);
   const from = `${state.month}-01`, to = ymd(new Date(y, m, 0));
-  const ts = await api.timesheets(site, from, to);
+  const all = await api.timesheets(null, from, to); // toutes les boutiques visibles : la feuille d'un employé les regroupe
+  const ts = site ? all.filter((t) => t.site_id === site) : all;
   const list = site ? [site] : sites.map((s) => s.id);
-  const label = new Date(y, m - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+  const monthLabel = (v) => { const [a, b] = v.split("-").map(Number); const l = new Date(a, b - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" }); return l.charAt(0).toUpperCase() + l.slice(1); };
+  const label = monthLabel(state.month);
+  const shopName = (sid) => sites.find((s) => s.id === sid)?.nom || siteName(sid);
+
+  // Résumé : une ligne par employé et par boutique (chaque ligne = une seule personne).
   const sheetFor = (sid) => {
     const by = {};
     ts.filter((t) => t.site_id === sid).forEach((t) => (by[t.user_id] ||= []).push(t));
@@ -658,22 +666,70 @@ async function heuresMois(main, seg, nav) {
   };
   const head = ["Employé", "Jours", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validées"];
   const cells = ({ id, r }) => [pname(id), r.jours, dur(r.pres), dur(r.trav), dur(r.pause), r.plats, r.boissons, `${r.val}/${r.jours}`];
-  const footFor = (rows) => { const t = rows.reduce((a, { r }) => ({ jours: a.jours + r.jours, pres: a.pres + r.pres, trav: a.trav + r.trav, pause: a.pause + r.pause, plats: a.plats + r.plats, boissons: a.boissons + r.boissons, val: a.val + r.val }), { jours: 0, pres: 0, trav: 0, pause: 0, plats: 0, boissons: 0, val: 0 });
-    return ["Total", t.jours, dur(t.pres), dur(t.trav), dur(t.pause), t.plats, t.boissons, `${t.val}/${t.jours}`]; };
   const csv = [["Boutique", ...head].join(";"), ...list.flatMap((sid) => sheetFor(sid).map((row) => [siteName(sid), ...cells(row)].join(";")))].join("\n");
-  main.innerHTML = `${seg}<div class="row between"><h1>${esc(label.charAt(0).toUpperCase() + label.slice(1))}</h1><input type="month" id="mo" value="${state.month}" style="width:auto"></div>
-    <div class="row"><button class="btn" data-act="pdf">Exporter en PDF</button><button class="btn ghost" data-act="dl">Tableur (CSV)</button><button class="btn ghost" data-act="copy">Copier</button></div>
-    ${list.map((sid) => { const rows = sheetFor(sid);
-      return `<section class="list"><h2>${esc(sites.find((s) => s.id === sid)?.nom || siteName(sid))}</h2>
+
+  // Feuille d'un employé : le détail jour par jour, boutique par boutique, puis le total tous sites.
+  const staff = [...new Set(all.map((t) => t.user_id))].sort((a, b) => pname(a).localeCompare(pname(b)));
+  const emp = staff.includes(state.monthEmp) ? state.monthEmp : null;
+  const dayHead = ["Jour", "Arrivée", "Départ", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validée"];
+  const dayCells = (t) => [shortDate(t.work_date), services(t).map((x) => x[0]).join(" / ") || "—", services(t).map((x) => x[1]).join(" / ") || "—",
+    dur(presenceMinutes(t)), dur(workedMinutes(t)), dur(pauseMinutes(t.pauses)), t.plats || 0, t.boissons || 0, t.valide ? "Oui" : "Non"];
+  const sumCells = (lbl, r) => [lbl, `${r.jours} jour(s)`, "", dur(r.pres), dur(r.trav), dur(r.pause), r.plats, r.boissons, `${r.val}/${r.jours}`];
+  let empHtml = "", empPdf = null;
+  if (emp) {
+    const mine = all.filter((t) => t.user_id === emp).sort((a, b) => a.work_date.localeCompare(b.work_date));
+    const bySite = [...new Set(mine.map((t) => t.site_id))].sort((a, b) => sites.findIndex((s) => s.id === a) - sites.findIndex((s) => s.id === b));
+    const tot = sumTs(mine);
+    const table = (rows, foot) => `<table class="data stack"><thead><tr>${dayHead.map((h, i) => `<th class="${i > 2 ? "num" : ""}">${h}</th>`).join("")}</tr></thead><tbody>
+      ${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${i > 2 ? "num" : ""}">${esc(c)}</td>`).join("")}</tr>`).join("")}
+      ${foot ? `<tr class="subtotal">${foot.map((c, i) => `<td class="${i > 2 ? "num" : ""}" data-l="${["", "Jours", "", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validées"][i]}">${c === "" ? "" : `<b>${esc(c)}</b>`}</td>`).join("")}</tr>` : ""}</tbody></table>`;
+    empHtml = `<section class="card" id="empsheet"><div class="row between"><h2>Feuille de ${esc(pname(emp))} · ${esc(label)}</h2>
+        <div class="row"><button class="btn" data-act="emppdf">Exporter sa feuille en PDF</button><button class="btn ghost small" data-act="empclose">Fermer</button></div></div>
+      ${bySite.map((sid) => { const l = mine.filter((t) => t.site_id === sid);
+        return `<h3 style="margin-top:14px">${esc(shopName(sid))}</h3>${table(l.map(dayCells), sumCells(`Total ${siteName(sid)}`, sumTs(l)))}`; }).join("")}
+      <h3 style="margin-top:14px">Total tous sites confondus</h3>
+      <div class="stats">
+        <div class="stat"><b>${dur(tot.trav)}</b><span>de travail</span></div>
+        <div class="stat"><b>${dur(tot.pres)}</b><span>sur place</span></div>
+        <div class="stat"><b>${dur(tot.pause)}</b><span>de pause</span></div>
+        <div class="stat"><b>${tot.jours}</b><span>jour(s) · ${tot.val} validé(s)</span></div>
+        <div class="stat"><b>${tot.plats}</b><span>plat(s)</span></div>
+        <div class="stat"><b>${tot.boissons}</b><span>boisson(s)</span></div>
+      </div>
+      ${me.role === "responsable" ? `<p class="mute">Tu vois les journées faites dans ta boutique.</p>` : ""}</section>`;
+    empPdf = () => exportPdf(`Feuille d'heures : ${pname(emp)} - ${label}`, [
+      ...bySite.map((sid) => { const l = mine.filter((t) => t.site_id === sid); return { name: shopName(sid), head: dayHead, rows: l.map(dayCells), foot: sumCells(`Total ${siteName(sid)}`, sumTs(l)) }; }),
+      { name: "Total tous sites confondus", head: ["", "Jours", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validées"],
+        rows: [["Total", tot.jours, dur(tot.pres), dur(tot.trav), dur(tot.pause), tot.plats, tot.boissons, `${tot.val}/${tot.jours}`]] },
+    ], `heures-${pname(emp).replace(/\s+/g, "-")}-${state.month}.pdf`).catch(() => toast("Export PDF impossible"));
+  }
+
+  main.innerHTML = `${seg}<div class="row between"><h1>${esc(label)}</h1>
+      <select id="mo" style="width:auto" aria-label="Mois">${[cur, prev].map((v) => `<option value="${v}" ${v === state.month ? "selected" : ""}>${esc(monthLabel(v))}</option>`).join("")}</select></div>
+    <section class="card"><h2>Feuille d'un employé</h2>
+      ${staff.length ? `<div class="row"><select id="emp" style="flex:1;min-width:180px" aria-label="Employé">
+          <option value="">Choisir un nom…</option>${staff.map((id) => `<option value="${id}" ${id === emp ? "selected" : ""}>${esc(pname(id))}</option>`).join("")}</select>
+        <button class="btn" data-act="voir">Voir</button></div>
+        <p class="mute">Le détail de chaque journée (arrivée, départ, pauses, repas), boutique par boutique, puis le total du mois.</p>`
+        : `<div class="empty">Aucune feuille d'heures ce mois-ci.</div>`}</section>
+    ${empHtml}
+    <h2 style="margin-top:22px">Résumé du mois</h2>
+    <div class="row"><button class="btn ghost" data-act="pdf">Résumé en PDF</button><button class="btn ghost" data-act="dl">Tableur (CSV)</button><button class="btn ghost" data-act="copy">Copier</button></div>
+    ${list.map((sid) => { const rows = sheetFor(sid); const tr = rows.reduce((a, { r }) => a + r.trav, 0);
+      return `<section class="list"><div class="row between"><h2>${esc(shopName(sid))}</h2>${rows.length ? `<span class="mute">${rows.length} personne(s) · ${dur(tr)} de travail en tout</span>` : ""}</div>
       ${rows.length ? `<table class="data stack"><thead><tr>${head.map((h, i) => `<th class="${i ? "num" : ""}">${h}</th>`).join("")}</tr></thead><tbody>
-        ${rows.map((row) => `<tr>${cells(row).map((c, i) => `<td class="${i ? "num" : ""}">${i ? esc(c) : `<b>${esc(c)}</b>`}</td>`).join("")}</tr>`).join("")}
-        <tr>${footFor(rows).map((c, i) => `<td class="${i ? "num" : ""}"><b>${esc(c)}</b></td>`).join("")}</tr>
+        ${rows.map((row) => `<tr>${cells(row).map((c, i) => `<td class="${i ? "num" : ""}">${i ? esc(c) : `<a href="#heures" data-act="pickemp" data-u="${row.id}"><b>${esc(c)}</b></a>`}</td>`).join("")}</tr>`).join("")}
       </tbody></table>` : `<div class="empty">Aucune feuille ce mois-ci.</div>`}</section>`; }).join("")}`;
-  main.querySelector("#mo").onchange = (e) => { state.month = e.target.value || today().slice(0, 7); render(); };
+  main.querySelector("#mo").onchange = (e) => { state.month = e.target.value; state.monthEmp = null; render(); };
+  const show = (id) => { state.monthEmp = id || null; render().then(() => document.getElementById("empsheet")?.scrollIntoView({ behavior: "smooth", block: "start" })); };
   actions(main, {
     ...nav,
-    pdf: () => exportPdf(`Heures du mois : ${label}`, list.map((sid) => { const rows = sheetFor(sid);
-      return { name: sites.find((s) => s.id === sid)?.nom || siteName(sid), head, rows: rows.map(cells), foot: footFor(rows) }; }).filter((s) => s.rows.length),
+    voir: () => { const id = main.querySelector("#emp").value; if (!id) return toast("Choisis un nom dans la liste"); show(id); },
+    pickemp: (b) => show(b.dataset.u),
+    empclose: () => { state.monthEmp = null; render(); },
+    emppdf: () => empPdf?.(),
+    pdf: () => exportPdf(`Résumé des heures : ${label}`, list.map((sid) => { const rows = sheetFor(sid);
+      return { name: shopName(sid), head, rows: rows.map(cells) }; }).filter((s) => s.rows.length),
       `heures-${state.month}.pdf`).catch(() => toast("Export PDF impossible")),
     dl: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" })); a.download = `heures-${state.month}.csv`; a.click(); },
     copy: async () => { try { await navigator.clipboard.writeText(csv.replaceAll(";", "\t")); toast("Copié, colle-le dans Excel"); } catch { toast("Copie impossible"); } },
@@ -1071,7 +1127,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-06.20"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.1"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
