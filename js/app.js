@@ -85,6 +85,17 @@ async function start() {
   await openFromNotification();
   if (!(await api.tutoSeen())) openTuto(true);
   route();
+  setInterval(kickCheck, 30 * 1000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") kickCheck(); });
+}
+
+// Compte désactivé ou supprimé pendant que l'appli est ouverte : déconnexion immédiate.
+async function kickCheck() {
+  if (!me || (await api.stillActive()) !== false) return;
+  me = null;
+  try { await api.logout(); } catch {}
+  try { sessionStorage.setItem("bubble-kicked", "1"); } catch {}
+  location.hash = ""; location.reload();
 }
 
 function tabsFor() {
@@ -189,6 +200,7 @@ function renderLogin() {
       <button data-c="LIL-1001">Nour · employée Lille</button><button data-c="RBX-1001">Inès · employée Roubaix</button>
       <p style="margin-top:8px">Les employés autres que Noufel, Mohammed, Bilal et Ryad sont des noms d'exemple. <button data-reset>Remettre la démo à zéro</button></p></div>` : ""}
   </section>`;
+  try { if (sessionStorage.getItem("bubble-kicked")) { sessionStorage.removeItem("bubble-kicked"); toast("Ton compte a été désactivé. Tu as été déconnecté·e."); } } catch {}
   const f = document.getElementById("lf");
   const go = async (code, pin) => {
     try { me = await api.login(code, pin); start(); } catch (e) { toast(e.message); }
@@ -1081,13 +1093,14 @@ async function viewEquipe(main) {
   const order = { patron: 0, responsable: 1, employe: 2 };
   main.innerHTML = `<div class="row between"><h1>Équipe</h1><button class="btn" data-act="add">Ajouter une personne</button></div>
     <p class="mute">Chaque personne se connecte avec son code et son PIN. Toi seul·e vois les codes ; le PIN n'est montré qu'à la création.</p>
-    ${list.map((sid) => { const ppl = people.filter((p) => p.site_id === sid).sort((a, b) => order[a.role] - order[b.role] || a.prenom.localeCompare(b.prenom));
+    ${list.map((sid) => { const ppl = people.filter((p) => p.site_id === sid && !p.supprime).sort((a, b) => order[a.role] - order[b.role] || a.prenom.localeCompare(b.prenom));
       return `<section class="list"><h2>${esc(siteName(sid))} <span class="mute">· ${ppl.filter((p) => p.actif && p.role === "employe").length} employé·e·s</span></h2>
       <table class="data stack"><thead><tr><th>Nom</th><th>Rôle</th><th>Code</th><th></th></tr></thead><tbody>
       ${ppl.map((p) => { const can = p.id !== me.id && (me.role === "patron" || p.role === "employe");
         return `<tr><td><b>${esc(p.prenom)} ${esc(p.nom)}</b>${p.actif ? "" : " " + tag(["Désactivé", "no"])}</td><td>${esc(ROLE[p.role])}</td><td><code>${esc(p.code)}</code></td>
         <td>${can ? `<div class="row"><button class="btn ghost small" data-act="pin" data-id="${p.id}">Nouveau PIN</button>
-          <button class="btn ${p.actif ? "danger" : "mint"} small" data-act="act" data-id="${p.id}" data-v="${p.actif ? 0 : 1}">${p.actif ? "Désactiver" : "Réactiver"}</button></div>` : ""}</td></tr>`; }).join("")}
+          <button class="btn ${p.actif ? "danger" : "mint"} small" data-act="act" data-id="${p.id}" data-v="${p.actif ? 0 : 1}">${p.actif ? "Désactiver" : "Réactiver"}</button>
+          <button class="btn ghost small" data-act="del" data-id="${p.id}">Supprimer</button></div>` : ""}</td></tr>`; }).join("")}
       </tbody></table></section>`; }).join("")}
     ${me.role === "patron" ? `<section class="card"><h2>Adresse des arrêts maladie</h2><p class="mute">Le bouton « arrêt maladie » des employés ouvre un mail vers cette adresse.</p>
       <form id="ef" class="list">${sites.map((s) => `<label class="f">${esc(s.nom)}<input type="email" name="${s.id}" value="${esc(s.email_arrets)}" placeholder="ex. rh@bubbleice.fr"></label>`).join("")}
@@ -1101,6 +1114,21 @@ async function viewEquipe(main) {
     add: addPersonSheet,
     pin: async (b) => { const r = await run(() => api.resetPin(b.dataset.id)); showCode(r, `Nouveau PIN pour ${pname(b.dataset.id)}`); },
     act: async (b) => { await run(() => api.setActive(b.dataset.id, b.dataset.v === "1"), b.dataset.v === "1" ? "Compte réactivé" : "Compte désactivé"); render(); },
+    del: (b) => deletePersonSheet(b.dataset.id),
+  });
+}
+function deletePersonSheet(id) {
+  const n = pname(id);
+  openSheet(`<h2>Supprimer le compte de ${esc(n)} ?</h2>
+    <p>${esc(n)} est déconnecté·e tout de suite, ne peut plus se connecter et disparaît de l'Équipe, des listes de messages et du planning à venir.</p>
+    <p><b>Ses heures déjà faites sont gardées</b> : elles restent dans « Feuille du jour », « Mensuel » et les PDF, pour la paie. Ses anciens messages et demandes restent aussi.</p>
+    <p class="mute">On ne peut pas annuler. Pour une absence ou une pause, utilise plutôt « Désactiver » : le compte peut être réactivé.</p>
+    <div class="row"><button class="btn danger" id="delok">Oui, supprimer</button><button type="button" class="btn ghost" data-close>Annuler</button></div>`, (p) => {
+    p.querySelector("#delok").onclick = async (e) => {
+      e.target.disabled = true;
+      try { await run(() => api.deletePerson(id), `Compte de ${n} supprimé`); closeSheet(); people = await api.people(null); render(); }
+      catch { e.target.disabled = false; }
+    };
   });
 }
 function addPersonSheet() {
@@ -1127,7 +1155,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.2"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.3"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

@@ -548,3 +548,15 @@ end $$;
 
 revoke execute on function public.can_message(uuid), public.contacts(), public.send_message(text, text, text, uuid, text, date) from public, anon;
 grant execute on function public.can_message(uuid), public.contacts(), public.send_message(text, text, text, uuid, text, date) to authenticated;
+
+-- Comptes supprimés (demande Rahim) : la personne disparaît de l'Équipe et ne peut plus se connecter,
+-- mais ses heures passées restent pour la paie. Seule la fonction admin-users (clé service) s'en sert.
+alter table public.profiles add column if not exists supprime boolean not null default false;
+
+-- Coupe toutes les sessions d'un compte (désactivation / suppression) : la personne est déconnectée.
+create or replace function public.kill_sessions(u uuid) returns void
+language sql security definer set search_path = public, auth as $$
+  delete from auth.sessions where user_id = u;
+$$;
+revoke execute on function public.kill_sessions(uuid) from public, anon, authenticated;
+grant execute on function public.kill_sessions(uuid) to service_role;

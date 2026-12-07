@@ -256,4 +256,14 @@ export class DemoApi {
     if (!actif && p.id === first?.id) throw new Error("Le compte patron principal ne peut pas être désactivé");
     p.actif = actif; this.save();
   }
+  async deletePerson(id) {
+    const p = this.db.people.find((x) => x.id === id);
+    this.guard(p && p.id !== this.me.id && this.manages(p.site_id) && (this.me.role === "patron" || p.role === "employe"));
+    if (p.id === this.db.people.find((x) => x.role === "patron")?.id) throw new Error("Le compte patron principal ne peut pas être supprimé");
+    p.actif = false; p.supprime = true;
+    const today = new Date().toISOString().slice(0, 10);
+    this.db.shifts = this.db.shifts.filter((x) => !(x.user_id === id && x.work_date >= today));
+    this.save();
+  }
+  async stillActive() { const p = this.db.people.find((x) => x.id === this.me?.id); return !!p?.actif; }
 }

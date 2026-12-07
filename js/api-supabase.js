@@ -149,6 +149,13 @@ class SupabaseApi {
   async createPerson(p) { return this.fn({ action: "create", ...p }); }
   async resetPin(id) { return this.fn({ action: "reset_pin", user_id: id }); }
   async setActive(id, actif) { return this.fn({ action: "set_active", user_id: id, actif }); }
+  async deletePerson(id) { return this.fn({ action: "delete", user_id: id }); }
+  // false seulement si le serveur dit que le compte n'est plus actif (pas en cas de réseau coupé).
+  async stillActive() {
+    const { data, error } = await this.sb.from("profiles").select("actif").eq("id", this.me.id).maybeSingle();
+    if (error) return /JWT|session|auth/i.test(error.message) ? false : null;
+    return !!data?.actif;
+  }
   async bootstrap(p) { return this.fn({ action: "bootstrap", ...p }); }
   async resetPatron(secret) { return this.fn({ action: "reset_patron", secret }); }
 }

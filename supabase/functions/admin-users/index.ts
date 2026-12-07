@@ -1,6 +1,6 @@
 // Fonction Supabase "admin-users" : création des comptes, codes et PIN.
 // Elle seule détient la clé service ; l'appli ne l'a jamais.
-// Actions : bootstrap (premier compte patron), reset_patron, create, reset_pin, set_active.
+// Actions : bootstrap (premier compte patron), reset_patron, create, reset_pin, set_active, delete.
 // verify_jwt est désactivé : la fonction vérifie elle-même la session (getUser) ou le secret d'installation.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -49,6 +49,19 @@ async function createAccount(p: { prenom: string; nom: string; role: string; sit
   });
   if (e2) { await admin.auth.admin.deleteUser(data.user.id); throw e2; }
   return { id: data.user.id, code, pin };
+}
+
+async function isFirstPatron(t: { id: string; role: string }) {
+  if (t.role !== "patron") return false;
+  const { data: first } = await admin.from("profiles").select("id").eq("role", "patron").order("created_at").limit(1).maybeSingle();
+  return first?.id === t.id;
+}
+
+// Déconnecte tout de suite : bloque la reconnexion, coupe les sessions ouvertes, arrête les notifications.
+async function cut(id: string) {
+  await admin.auth.admin.updateUserById(id, { ban_duration: "876000h" });
+  await admin.rpc("kill_sessions", { u: id });
+  await admin.from("push_subscriptions").delete().eq("user_id", id);
 }
 
 Deno.serve(async (req) => {
@@ -111,12 +124,21 @@ Deno.serve(async (req) => {
     if (body.action === "set_active") {
       const t = await target(body.user_id);
       // Le compte patron principal (le premier créé) ne peut pas être désactivé : c'est lui que reset_patron récupère.
-      if (t.role === "patron" && !body.actif) {
-        const { data: first } = await admin.from("profiles").select("id").eq("role", "patron").order("created_at").limit(1).maybeSingle();
-        if (first?.id === t.id) return json({ error: "Le compte patron principal ne peut pas être désactivé" }, 403);
-      }
+      if (!body.actif && await isFirstPatron(t)) return json({ error: "Le compte patron principal ne peut pas être désactivé" }, 403);
       await admin.from("profiles").update({ actif: !!body.actif }).eq("id", t.id);
-      await admin.auth.admin.updateUserById(t.id, { ban_duration: body.actif ? "none" : "876000h" });
+      if (body.actif) await admin.auth.admin.updateUserById(t.id, { ban_duration: "none" });
+      else await cut(t.id);
+      return json({ ok: true });
+    }
+
+    // Supprimer : plus de connexion, disparaît de l'Équipe et du planning à venir ;
+    // ses heures passées restent (paie). Le compte n'est pas effacé de la base.
+    if (body.action === "delete") {
+      const t = await target(body.user_id);
+      if (await isFirstPatron(t)) return json({ error: "Le compte patron principal ne peut pas être supprimé" }, 403);
+      await admin.from("profiles").update({ actif: false, supprime: true }).eq("id", t.id);
+      await cut(t.id);
+      await admin.from("shifts").delete().eq("user_id", t.id).gte("work_date", new Date().toISOString().slice(0, 10));
       return json({ ok: true });
     }
 
