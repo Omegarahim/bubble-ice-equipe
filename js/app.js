@@ -44,24 +44,43 @@ function peopleGroups(list, first, { bosses = "last" } = {}) {
   const top = [...(adm.length ? [["Administrateur", adm]] : []), ...(pat.length ? [["Patrons", pat]] : [])];
   return (bosses === "first" ? [...top, ...g] : [...g, ...top]).filter(([, l]) => l.length);
 }
-// Un <select> de personnes précédé d'un champ de recherche. Les options sont reconstruites à chaque frappe (iPhone ignore les options cachées).
+// Liste de personnes « tout-en-un » : on touche le champ, la liste de tout le personnel s'ouvre ;
+// en tapant les premières lettres du prénom, elle se réduit aux noms qui correspondent.
 function peopleSelect({ name = "", id = "", list, first, selected = "", placeholder = "", required = false, bosses, style = "" }) {
   const data = peopleGroups(list, first, { bosses }).map(([l, ps]) => [l, ps.map((p) => ({ v: p.id, t: `${p.prenom}${p.nom ? " " + p.nom : ""}${["patron", "admin"].includes(p.role) || !p.site_id ? "" : " · " + siteName(p.site_id)}`, k: fold(p.prenom) }))]);
-  return `<div class="psel" data-psel='${esc(JSON.stringify({ data, placeholder, selected }))}'>
-    <input type="search" class="pq" placeholder="Tape les premières lettres du prénom…" autocomplete="off" aria-label="Rechercher un prénom">
-    <select ${name ? `name="${name}"` : ""} ${id ? `id="${id}"` : ""} ${required ? "required" : ""} ${style ? `style="${style}"` : ""}>${pselOptions(data, "", placeholder, selected)}</select></div>`;
-}
-function pselOptions(data, q, placeholder, selected) {
-  const f = data.map(([l, ps]) => [l, ps.filter((p) => !q || p.k.startsWith(q))]).filter(([, ps]) => ps.length);
-  const n = f.reduce((a, [, ps]) => a + ps.length, 0);
-  const sel = q && n === 1 ? f[0][1][0].v : selected;
-  return `${placeholder && !(q && n === 1) ? `<option value="">${esc(q && !n ? "Aucun prénom ne commence par « " + q + " »" : placeholder)}</option>` : ""}${f.map(([l, ps]) => `<optgroup label="${esc(l)}">${ps.map((p) => `<option value="${p.v}" ${p.v === sel ? "selected" : ""}>${esc(p.t)}</option>`).join("")}</optgroup>`).join("")}`;
+  const cur = data.flatMap(([, ps]) => ps).find((p) => p.v === selected);
+  return `<div class="psel" data-psel='${esc(JSON.stringify({ data }))}' ${style ? `style="${style}"` : ""}>
+    <input type="text" class="pq" value="${esc(cur?.t || "")}" placeholder="Tape ou choisis un prénom…" autocomplete="off" autocapitalize="words" spellcheck="false" aria-label="Choisir une personne" role="combobox">
+    <input type="hidden" ${name ? `name="${name}"` : ""} ${id ? `id="${id}"` : ""} ${required ? "data-required" : ""} value="${esc(cur?.v || "")}">
+    <div class="plist" hidden role="listbox"></div></div>`;
 }
 function bindPeopleSearch(root) {
   root.querySelectorAll("[data-psel]").forEach((w) => {
     if (w.dataset.bound) return; w.dataset.bound = "1";
-    const cfg = JSON.parse(w.dataset.psel), q = w.querySelector(".pq"), sel = w.querySelector("select");
-    q.oninput = () => { const v = fold(q.value.trim()); sel.innerHTML = pselOptions(cfg.data, v, cfg.placeholder, sel.value || cfg.selected); sel.dispatchEvent(new Event("change", { bubbles: true })); };
+    const { data } = JSON.parse(w.dataset.psel), q = w.querySelector(".pq"), hid = w.querySelector("input[type=hidden]"), box = w.querySelector(".plist");
+    const all = data.flatMap(([, ps]) => ps);
+    const labelOf = (v) => all.find((p) => p.v === v)?.t || "";
+    const pick = (v) => { hid.value = v; q.value = labelOf(v); box.hidden = true; hid.dispatchEvent(new Event("change", { bubbles: true })); };
+    const show = (filter) => {
+      const f = data.map(([l, ps]) => [l, ps.filter((p) => !filter || p.k.startsWith(filter))]).filter(([, ps]) => ps.length);
+      const n = f.reduce((a, [, ps]) => a + ps.length, 0);
+      box.innerHTML = n ? f.map(([l, ps]) => `<div class="pgrp">${esc(l)}</div>${ps.map((p) => `<button type="button" class="popt${p.v === hid.value ? " on" : ""}" data-v="${p.v}">${esc(p.t)}</button>`).join("")}`).join("")
+        : `<div class="pnone">Aucun prénom ne commence par « ${esc(q.value.trim())} »</div>`;
+      box.hidden = false;
+      if (filter && n === 1) { hid.value = f[0][1][0].v; hid.dispatchEvent(new Event("change", { bubbles: true })); }
+    };
+    q.onfocus = () => { q.select(); show(""); };
+    q.oninput = () => { const v = fold(q.value.trim()); if (!v) hid.value = ""; show(v); };
+    q.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); const b = box.querySelector(".popt"); if (b && box.querySelectorAll(".popt").length === 1) pick(b.dataset.v); } if (e.key === "Escape") box.hidden = true; };
+    box.onpointerdown = (e) => e.preventDefault(); // garde le champ actif pendant le choix
+    box.onclick = (e) => { const b = e.target.closest(".popt"); if (b) { pick(b.dataset.v); q.blur(); } };
+    q.onblur = () => setTimeout(() => { box.hidden = true; q.value = labelOf(hid.value); }, 150);
+    const form = w.closest("form");
+    if (form && hid.hasAttribute("data-required") && !form.dataset.pselGuard) {
+      form.dataset.pselGuard = "1";
+      form.addEventListener("submit", (e) => { const miss = [...form.querySelectorAll("input[data-required]")].find((x) => !x.value);
+        if (miss) { e.preventDefault(); e.stopImmediatePropagation(); toast("Choisis une personne dans la liste"); miss.closest(".psel").querySelector(".pq").focus(); } }, true);
+    }
   });
 }
 const tag = ([t, c]) => `<span class="tag ${c}">${esc(t)}</span>`;
@@ -970,7 +989,7 @@ async function heuresMois(main, seg, nav) {
   const csv = [["Boutique", ...head].join(";"), ...list.flatMap((sid) => sheetFor(sid).map((row) => [siteName(sid), ...cells(row)].join(";")))].join("\n");
 
   // Feuille d'un employé : le détail jour par jour, boutique par boutique, puis le total tous sites.
-  const staff = [...new Set(all.map((t) => t.user_id))].sort((a, b) => pname(a).localeCompare(pname(b)));
+  const staff = [...new Set([...people.filter((p) => p.role !== "admin" && !p.supprime).map((p) => p.id), ...all.map((t) => t.user_id)])].sort((a, b) => pname(a).localeCompare(pname(b)));
   const emp = staff.includes(state.monthEmp) ? state.monthEmp : null;
   const dayHead = ["Jour", "Arrivée", "Départ", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validée"];
   const dayCells = (t) => [shortDate(t.work_date), services(t).map((x) => x[0]).join(" / ") || "—", services(t).map((x) => x[1]).join(" / ") || "—",
@@ -1295,7 +1314,6 @@ async function composeSheet(kind, pre = {}) {
     try { ppl = await api.contacts(); } catch (e) { return toast(e.message); }
     // Patron sur une boutique : ses contacts de cette boutique, plus les patrons et la personne à qui il répond.
     if (pre.admin) ppl = ppl.filter((p) => p.id === pre.user);
-    if (me.role === "patron" && site && !pre.user) ppl = ppl.filter((p) => ["patron", "admin"].includes(p.role) || p.site_id === site);
   }
   const scope = me.role === "patron"
     ? `<label class="f">Boutique<select name="site"><option value="">Les 3 boutiques</option>${sites.map((s) => `<option value="${s.id}" ${s.id === site ? "selected" : ""}>${esc(siteName(s.id))}</option>`).join("")}</select></label>` : "";
@@ -1509,7 +1527,7 @@ const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.17"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.18"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
