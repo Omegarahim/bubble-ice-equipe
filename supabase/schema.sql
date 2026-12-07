@@ -829,3 +829,13 @@ language sql security definer set search_path = public as $$
 $$;
 revoke execute on function public.surprise_vue() from public, anon;
 grant execute on function public.surprise_vue() to authenticated;
+
+-- v2026-12-07.12 : le compte administrateur voit et corrige tout (comme un patron),
+-- mais n'écrit qu'aux patrons et ne répond pas aux absences / demandes (ces réponses partent aux employés).
+-- Appliqué sur le projet via migrations : admin_full_access, admin_staff_dir_and_msg_guard, admin_no_staff_replies.
+--   manages_site(s)   : role in ('patron','admin') ou responsable de s
+--   busy_slots / staff_directory : my_role() in ('patron','responsable','admin')
+--   rq_read           : ... or my_role() in ('patron','admin') ...
+--   rq_update / ab_update : excluent my_role() = 'admin'
+--   decide_absence / answer_request : refusent l'admin
+--   send_message      : l'admin ne peut viser que 'un' (can_message => patrons) ou 'patron'
