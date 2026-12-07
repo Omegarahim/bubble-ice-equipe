@@ -592,3 +592,205 @@ drop policy if exists sent_hidden_own on public.sent_hidden;
 create policy sent_hidden_own on public.sent_hidden for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 grant select, insert, delete on public.sent_hidden to authenticated;
+
+-- ======================================================================
+-- Rappels de pointage (demande Rahim, 2026-12-07)
+-- Toutes les 5 min : arrivée non pointée 15 min après le début d'un créneau,
+-- départ non pointé 30 min après la fin du dernier créneau de la journée.
+-- Chaque rappel n'est envoyé qu'une fois (table rappels_envoyes).
+-- ======================================================================
+create table if not exists public.rappels_envoyes (
+  shift_id uuid not null references public.shifts(id) on delete cascade,
+  kind     text not null check (kind in ('arrivee','depart')),
+  sent_at  timestamptz not null default now(),
+  primary key (shift_id, kind)
+);
+alter table public.rappels_envoyes enable row level security;
+revoke all on public.rappels_envoyes from anon, authenticated;
+
+-- Notifications toutes prêtes : la fonction push les transmet telles quelles.
+create or replace function public.push_notes(items jsonb) returns void
+language sql security definer set search_path = public as $$
+  select public.push_hook(jsonb_build_object('type', 'notes', 'items', items))
+  where items is not null and jsonb_array_length(items) > 0;
+$$;
+revoke execute on function public.push_notes(jsonb) from public, anon, authenticated;
+
+create or replace function public.rappels_pointage() returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  n timestamp := now() at time zone 'Europe/Paris';
+  items jsonb;
+begin
+  with s as (
+    select sh.*, (sh.work_date + sh.debut) as t0,
+           (sh.work_date + sh.fin + case when sh.fin <= sh.debut then interval '1 day' else interval '0' end) as t1
+    from shifts sh join profiles p on p.id = sh.user_id and p.actif
+    where sh.work_date between (n::date - 1) and n::date
+      and not exists (select 1 from absences a where a.user_id = sh.user_id and a.statut in ('acceptee','signalee')
+                      and sh.work_date between a.date_debut and a.date_fin)
+  ),
+  arr as (
+    select s.* from s
+    where n between s.t0 + interval '15 min' and s.t0 + interval '2 hours'
+      and not exists (select 1 from timesheets t where t.user_id = s.user_id and t.work_date = s.work_date
+                      and t.site_id = s.site_id and t.arrivee is not null)
+  ),
+  dep as (
+    select s.* from s
+    where n between s.t1 + interval '30 min' and s.t1 + interval '6 hours'
+      and exists (select 1 from timesheets t where t.user_id = s.user_id and t.work_date = s.work_date
+                  and t.site_id = s.site_id and t.arrivee is not null and t.depart is null)
+      and not exists (select 1 from s s2 where s2.user_id = s.user_id and s2.work_date = s.work_date
+                      and s2.site_id = s.site_id and s2.debut > s.debut)
+  ),
+  todo as (
+    select id, user_id, 'arrivee' as kind, debut, fin from arr
+    union all
+    select id, user_id, 'depart', debut, fin from dep
+  ),
+  ins as (
+    insert into rappels_envoyes (shift_id, kind) select id, kind from todo
+    on conflict do nothing returning shift_id, kind
+  )
+  select jsonb_agg(jsonb_build_object(
+    'users', jsonb_build_array(t.user_id),
+    'title', case t.kind when 'arrivee' then 'Tu as pensé à pointer ?' else 'Départ pas encore pointé' end,
+    'body', case t.kind when 'arrivee' then 'Ton service a commencé à ' || to_char(t.debut, 'HH24:MI') || '. Touche « J''arrive » dans l''appli.'
+                        else 'Ton service finissait à ' || to_char(t.fin, 'HH24:MI') || '. Touche « Je termine » (ou corrige l''heure).' end,
+    'url', '#accueil', 'tag', 'rappel-' || t.kind || '-' || t.id))
+  into items
+  from todo t join ins on ins.shift_id = t.id and ins.kind = t.kind;
+  perform push_notes(items);
+  delete from rappels_envoyes where sent_at < now() - interval '3 days';
+end $$;
+revoke execute on function public.rappels_pointage() from public, anon, authenticated;
+
+-- ======================================================================
+-- Échange de créneaux (demande Rahim, 2026-12-07)
+-- L'employé propose son créneau -> un collègue de la boutique le prend ->
+-- le responsable (ou un patron) valide : le créneau change de nom au planning.
+-- ======================================================================
+create table if not exists public.shift_swaps (
+  id          uuid primary key default gen_random_uuid(),
+  shift_id    uuid not null references public.shifts(id) on delete cascade,
+  site_id     text not null references public.sites(id),
+  from_user   uuid not null references public.profiles(id) on delete cascade,
+  to_user     uuid references public.profiles(id) on delete cascade,
+  note        text not null default '',
+  statut      text not null default 'ouvert' check (statut in ('ouvert','accepte','valide','refuse','annule')),
+  decided_by  uuid references public.profiles(id),
+  created_at  timestamptz not null default now()
+);
+create unique index if not exists shift_swaps_open on public.shift_swaps (shift_id) where statut in ('ouvert','accepte');
+alter table public.shift_swaps enable row level security;
+revoke all on public.shift_swaps from anon, authenticated;   -- tout passe par les fonctions ci-dessous
+
+-- Les échanges que je peux voir, avec les noms et les horaires.
+create or replace function public.swaps()
+returns table (id uuid, statut text, site_id text, work_date date, debut time, fin time, poste text,
+               from_user uuid, from_nom text, to_user uuid, to_nom text, note text, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select w.id, w.statut, w.site_id, s.work_date, s.debut, s.fin, s.poste,
+         w.from_user, fp.prenom, w.to_user, tp.prenom, w.note, w.created_at
+  from shift_swaps w join shifts s on s.id = w.shift_id
+  join profiles fp on fp.id = w.from_user left join profiles tp on tp.id = w.to_user
+  join profiles me on me.id = auth.uid() and me.actif
+  where s.work_date >= current_date
+    and (w.from_user = me.id or w.to_user = me.id or public.manages_site(w.site_id)
+         or (w.statut = 'ouvert' and me.role = 'employe' and me.site_id = w.site_id
+             and not exists (select 1 from shifts o where o.user_id = me.id and o.work_date = s.work_date)))
+    and (w.statut in ('ouvert','accepte') or w.created_at > now() - interval '7 days')
+  order by s.work_date, s.debut;
+$$;
+
+create or replace function public.swap_offer(p_shift uuid, p_note text default '') returns uuid
+language plpgsql security definer set search_path = public as $$
+declare s shifts; me profiles; wid uuid; items jsonb;
+begin
+  select * into me from profiles where id = auth.uid() and actif;
+  select * into s from shifts where id = p_shift;
+  if me is null or s is null or s.user_id <> me.id then raise exception 'Accès refusé'; end if;
+  if s.work_date < current_date then raise exception 'Ce créneau est passé'; end if;
+  if exists (select 1 from shift_swaps where shift_id = s.id and statut in ('ouvert','accepte')) then
+    raise exception 'Ce créneau est déjà proposé'; end if;
+  insert into shift_swaps (shift_id, site_id, from_user, note) values (s.id, s.site_id, me.id, coalesce(p_note, ''))
+  returning id into wid;
+  -- Prévenir les employés de la boutique qui ne travaillent pas ce jour-là.
+  select jsonb_agg(jsonb_build_object('users', jsonb_build_array(p.id),
+    'title', 'Créneau à reprendre · ' || me.prenom,
+    'body', to_char(s.work_date, 'DD/MM') || ' de ' || to_char(s.debut, 'HH24:MI') || ' à ' || to_char(s.fin, 'HH24:MI')
+            || coalesce(nullif(' · ' || p_note, ' · '), ''),
+    'url', '#planning', 'tag', 'swap-' || wid))
+  into items
+  from profiles p
+  where p.actif and p.role = 'employe' and p.site_id = s.site_id and p.id <> me.id
+    and not exists (select 1 from shifts o where o.user_id = p.id and o.work_date = s.work_date)
+    and not exists (select 1 from absences a where a.user_id = p.id and a.statut in ('acceptee','signalee')
+                    and s.work_date between a.date_debut and a.date_fin);
+  perform push_notes(items);
+  return wid;
+end $$;
+
+create or replace function public.swap_take(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare w shift_swaps; s shifts; me profiles; items jsonb;
+begin
+  select * into me from profiles where id = auth.uid() and actif;
+  select * into w from shift_swaps where id = p_id for update;
+  if me is null or w is null or w.statut <> 'ouvert' then raise exception 'Ce créneau n''est plus disponible'; end if;
+  select * into s from shifts where id = w.shift_id;
+  if me.role <> 'employe' or me.site_id <> w.site_id or me.id = w.from_user then raise exception 'Accès refusé'; end if;
+  if exists (select 1 from shifts o where o.user_id = me.id and o.work_date = s.work_date) then
+    raise exception 'Tu travailles déjà ce jour-là'; end if;
+  update shift_swaps set to_user = me.id, statut = 'accepte' where id = w.id;
+  select jsonb_agg(jsonb_build_object('users', jsonb_build_array(p.id),
+    'title', case when p.id = w.from_user then me.prenom || ' reprend ton créneau' else 'Échange à valider · ' || me.prenom end,
+    'body', to_char(s.work_date, 'DD/MM') || ' ' || to_char(s.debut, 'HH24:MI') || '–' || to_char(s.fin, 'HH24:MI')
+            || case when p.id = w.from_user then ' · en attente de validation du responsable.'
+                    else ' : ' || me.prenom || ' remplace ' || (select prenom from profiles where id = w.from_user) || '.' end,
+    'url', '#planning', 'tag', 'swap-' || w.id))
+  into items
+  from profiles p
+  where p.actif and (p.id = w.from_user or p.role = 'patron' or (p.role = 'responsable' and p.site_id = w.site_id));
+  perform push_notes(items);
+end $$;
+
+create or replace function public.swap_decide(p_id uuid, p_ok boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare w shift_swaps; s shifts; items jsonb;
+begin
+  select * into w from shift_swaps where id = p_id for update;
+  if w is null or not public.manages_site(w.site_id) then raise exception 'Accès refusé'; end if;
+  if w.statut <> 'accepte' then raise exception 'Personne n''a encore repris ce créneau'; end if;
+  select * into s from shifts where id = w.shift_id;
+  if p_ok then
+    if exists (select 1 from shifts o where o.user_id = w.to_user and o.work_date = s.work_date) then
+      raise exception 'Cette personne a déjà un créneau ce jour-là'; end if;
+    update shifts set user_id = w.to_user where id = s.id;
+  end if;
+  update shift_swaps set statut = case when p_ok then 'valide' else 'refuse' end, decided_by = auth.uid() where id = w.id;
+  select jsonb_agg(jsonb_build_object('users', jsonb_build_array(u),
+    'title', case when p_ok then 'Échange validé' else 'Échange refusé' end,
+    'body', to_char(s.work_date, 'DD/MM') || ' ' || to_char(s.debut, 'HH24:MI') || '–' || to_char(s.fin, 'HH24:MI')
+            || case when p_ok then case when u = w.to_user then ' : ce créneau est maintenant à toi.' else ' : tu n''as plus ce créneau.' end
+                    else ' : le créneau reste à ' || (select prenom from profiles where id = w.from_user) || '.' end,
+    'url', '#planning', 'tag', 'swap-' || w.id))
+  into items from unnest(array[w.from_user, w.to_user]) u;
+  perform push_notes(items);
+end $$;
+
+create or replace function public.swap_cancel(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update shift_swaps set statut = 'annule'
+  where id = p_id and statut in ('ouvert','accepte')
+    and (from_user = auth.uid() or public.manages_site(site_id));
+  if not found then raise exception 'Impossible d''annuler'; end if;
+end $$;
+
+revoke execute on function public.swaps(), public.swap_offer(uuid, text), public.swap_take(uuid),
+  public.swap_decide(uuid, boolean), public.swap_cancel(uuid) from public, anon;
+grant execute on function public.swaps(), public.swap_offer(uuid, text), public.swap_take(uuid),
+  public.swap_decide(uuid, boolean), public.swap_cancel(uuid) to authenticated;
+-- select cron.schedule('rappels-pointage', '*/5 * * * *', 'select public.rappels_pointage()');

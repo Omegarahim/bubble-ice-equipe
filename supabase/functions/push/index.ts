@@ -112,6 +112,14 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Notifications déjà rédigées par la base (rappels de pointage, échanges de créneaux).
+    if (body.type === "notes") {
+      for (const n of body.items ?? []) {
+        if (!Array.isArray(n.users) || !n.title) continue;
+        sends.push({ users: n.users, note: { title: String(n.title), body: cut(String(n.body ?? "")), url: String(n.url ?? "#accueil"), tag: n.tag } });
+      }
+    }
+
     return json(await deliver(cfg, sends));
   } catch (e) {
     console.error(e);

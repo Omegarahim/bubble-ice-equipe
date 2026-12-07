@@ -456,10 +456,13 @@ function hideInstall() { try { localStorage.setItem("bubble-hide-install", "1");
 
 async function accueilManager(main) {
   const site = curSite(), d = today();
-  const [sh, ts, ab, rq, mySh] = await Promise.all([api.shifts(site, d, d), api.timesheets(site, d), api.absences(), api.requests(), api.myShifts(d, d)]);
+  const [sh, ts, ab, rq, mySh, tsOld, sw] = await Promise.all([api.shifts(site, d, d), api.timesheets(site, d), api.absences(), api.requests(), api.myShifts(d, d),
+    api.timesheets(site, ymd(addDays(new Date(), -31)), d), api.swaps().catch(() => [])]);
   const inScope = (x) => !site || x.site_id === site;
   const abP = ab.filter((a) => a.statut === "en_attente" && inScope(a) && a.user_id !== me.id);
   const rqP = rq.filter((r) => r.statut !== "traitee" && inScope(r) && r.user_id !== me.id);
+  const tsP = tsOld.filter((t) => !t.valide && t.depart && t.user_id !== me.id);
+  const swP = sw.filter((w) => w.statut === "accepte" && inScope(w));
   const offToday = ab.filter((a) => ["acceptee", "signalee"].includes(a.statut) && inScope(a) && d >= a.date_debut && d <= a.date_fin);
   const tsOf = (s) => ts.find((t) => t.user_id === s.user_id && t.site_id === s.site_id);
   sh.sort((a, b) => a.debut.localeCompare(b.debut));
@@ -478,6 +481,8 @@ async function accueilManager(main) {
       <a class="stat" href="#demandes"><b>${abP.length}</b><span>absences à valider</span></a>
       <a class="stat" href="#demandes"><b>${rqP.length}</b><span>demandes ouvertes</span></a>
       <div class="stat"><b>${offToday.length}</b><span>absent·e·s aujourd'hui</span></div>
+      <a class="stat" href="#heures" data-act="tojour"><b>${tsP.length}</b><span>feuilles d'heures à valider</span></a>
+      <a class="stat" href="#planning"><b>${swP.length}</b><span>échanges de créneaux à valider</span></a>
     </section>
     <section class="list"><h2>Aujourd'hui</h2>
       ${sh.map((s) => { const t = tsOf(s);
@@ -488,7 +493,8 @@ async function accueilManager(main) {
     </section>
     ${showPunch ? punchCard(myTs, ps) : ""}
     ${installHint()}`;
-  actions(main, { general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, notif: enablePush, ...(showPunch ? punchActions(myTs, d, ps) : {}) });
+  actions(main, { tojour: () => { state.tsMode = "jour"; const old = tsP.map((t) => t.work_date).sort()[0]; if (old) state.tsDate = old; },
+    general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, notif: enablePush, ...(showPunch ? punchActions(myTs, d, ps) : {}) });
 }
 
 /* ---------------- Heures ---------------- */
@@ -623,7 +629,7 @@ async function heuresEquipe(main, seg, nav) {
   };
   main.innerHTML = `${seg}<div class="row between"><h1>Feuille du ${esc(numDate(d))}</h1>
       <div class="row"><button class="btn ghost small" data-act="prev" aria-label="Jour précédent">←</button><input type="date" id="tsd" value="${d}" style="width:auto"><button class="btn ghost small" data-act="next" aria-label="Jour suivant">→</button></div></div>
-    <div class="row"><button class="btn" data-act="pdf">Exporter en PDF</button>${ts.some((t) => !t.valide) ? `<button class="btn mint" data-act="valall">Valider toutes les feuilles</button>` : ""}</div>
+    <div class="row"><button class="btn" data-act="pdf">Exporter en PDF</button>${ts.some((t) => !t.valide && t.depart) ? `<button class="btn mint" data-act="valall">Valider toutes les feuilles terminées</button>` : ""}</div>
     ${list.map((sid) => { const rows = sheetFor(sid), tot = sumTs(rows.filter((r) => r.t).map((r) => r.t));
       return `<section class="list"><div class="row between"><h2>${esc(sites.find((s) => s.id === sid)?.nom || siteName(sid))}</h2><span class="mute">${rows.length} personne(s) · travail ${dur(tot.trav)}</span></div>
       ${rows.length ? `<table class="data stack"><thead><tr><th>Employé</th><th>Prévu</th><th>Arrivée</th><th>Départ</th><th class="num">Sur place</th><th class="num">Travail</th><th class="num">Pause</th><th>Repas consommé</th><th></th></tr></thead><tbody>
@@ -632,7 +638,7 @@ async function heuresEquipe(main, seg, nav) {
         <td>${t ? services(t).map((x) => x[0]).join("<br>") || "—" : tag(["Non remplie", "wait"])}</td><td>${t ? services(t).map((x) => x[1] || "…").join("<br>") || "—" : ""}</td>
         <td class="num">${t ? dur(presenceMinutes(t)) : ""}</td><td class="num"><b>${t ? dur(workedMinutes(t)) : ""}</b></td><td class="num">${t ? dur(pauseMinutes(t.pauses)) : ""}</td>
         <td>${t ? meals(t) : ""}${t?.note ? `<br><span class="mute">${esc(t.note)}</span>` : ""}</td>
-        <td><div class="row">${t ? (t.valide ? `<button class="btn ghost small" data-act="unval" data-id="${t.id}">Annuler validation</button>` : `<button class="btn mint small" data-act="val" data-id="${t.id}">Valider</button>`) : ""}
+        <td><div class="row">${t ? (t.valide ? `<button class="btn ghost small" data-act="unval" data-id="${t.id}">Annuler validation</button>` : t.depart ? `<button class="btn mint small" data-act="val" data-id="${t.id}">Valider</button>` : `<span class="mute">Départ non pointé</span>`) : ""}
           <button class="btn ghost small" data-act="edit" data-u="${id}" data-s="${sid}">${t ? "Corriger" : "Remplir"}</button></div></td></tr>`).join("")}
       </tbody></table>` : `<div class="empty">Personne au planning et aucune feuille ce jour-là.</div>`}</section>`; }).join("")}`;
   main.querySelector("#tsd").onchange = (e) => { state.tsDate = e.target.value || today(); render(); };
@@ -641,7 +647,7 @@ async function heuresEquipe(main, seg, nav) {
     ...nav, prev: () => shift(-1), next: () => shift(1),
     val: async (b) => { await run(() => api.validateTimesheet(b.dataset.id, true), "Validée"); render(); },
     unval: async (b) => { await run(() => api.validateTimesheet(b.dataset.id, false)); render(); },
-    valall: async () => { for (const t of ts.filter((x) => !x.valide)) await api.validateTimesheet(t.id, true); toast("Toutes validées"); render(); },
+    valall: async () => { for (const t of ts.filter((x) => !x.valide && x.depart)) await api.validateTimesheet(t.id, true); toast("Feuilles validées : les employés ne peuvent plus les modifier"); render(); },
     pdf: () => exportPdf(`Feuille d'heures du ${numDate(d)}`, list.map((sid) => ({
       name: sites.find((s) => s.id === sid)?.nom || siteName(sid),
       head: ["Employé", "Prévu", "Arrivée", "Départ", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validée"],
@@ -696,7 +702,7 @@ async function heuresMois(main, seg, nav) {
       ${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${i > 2 ? "num" : ""}">${esc(c)}</td>`).join("")}</tr>`).join("")}
       ${foot ? `<tr class="subtotal">${foot.map((c, i) => `<td class="${i > 2 ? "num" : ""}" data-l="${["", "Jours", "", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validées"][i]}">${c === "" ? "" : `<b>${esc(c)}</b>`}</td>`).join("")}</tr>` : ""}</tbody></table>`;
     empHtml = `<section class="card" id="empsheet"><div class="row between"><h2>Feuille de ${esc(pname(emp))} · ${esc(label)}</h2>
-        <div class="row"><button class="btn" data-act="emppdf">Exporter sa feuille en PDF</button><button class="btn ghost small" data-act="empclose">Fermer</button></div></div>
+        <div class="row">${mine.some((t) => !t.valide && t.depart) ? `<button class="btn mint" data-act="empval">Valider ses ${mine.filter((t) => !t.valide && t.depart).length} journée(s) terminée(s)</button>` : ""}<button class="btn" data-act="emppdf">Exporter sa feuille en PDF</button><button class="btn ghost small" data-act="empclose">Fermer</button></div></div>
       ${bySite.map((sid) => { const l = mine.filter((t) => t.site_id === sid);
         return `<h3 style="margin-top:14px">${esc(shopName(sid))}</h3>${table(l.map(dayCells), sumCells(`Total ${siteName(sid)}`, sumTs(l)))}`; }).join("")}
       <h3 style="margin-top:14px">Total tous sites confondus</h3>
@@ -740,6 +746,7 @@ async function heuresMois(main, seg, nav) {
     pickemp: (b) => show(b.dataset.u),
     empclose: () => { state.monthEmp = null; render(); },
     emppdf: () => empPdf?.(),
+    empval: async () => { await run(async () => { for (const t of all.filter((x) => x.user_id === emp && !x.valide && x.depart)) await api.validateTimesheet(t.id, true); }, "Journées validées"); render(); },
     pdf: () => exportPdf(`Résumé des heures : ${label}`, list.map((sid) => { const rows = sheetFor(sid);
       return { name: shopName(sid), head, rows: rows.map(cells) }; }).filter((s) => s.rows.length),
       `heures-${state.month}.pdf`).catch(() => toast("Export PDF impossible")),
@@ -760,14 +767,18 @@ async function viewPlanning(main) {
   const absOn = (uid, d) => ab.find((a) => a.user_id === uid && ["acceptee", "signalee"].includes(a.statut) && d >= a.date_debut && d <= a.date_fin);
 
   if (!isMgr()) {
-    const sh = await api.myShifts(from, to);
+    const [sh, sw] = await Promise.all([api.myShifts(from, to), api.swaps().catch(() => [])]);
+    const offerOf = (s) => sw.find((w) => w.from_user === me.id && ["ouvert", "accepte"].includes(w.statut) && w.work_date === s.work_date && hm(w.debut) === hm(s.debut));
     const tot = sh.reduce((s, x) => s + shiftMinutes(x), 0);
     main.innerHTML = `${head}<p class="mute">Ton planning personnel · ${dur(tot)} prévues cette semaine. Toi seul·e le vois.</p>
       <section class="week">${days.map((d) => { const ds = sh.filter((x) => x.work_date === d).sort((x, y) => x.debut.localeCompare(y.debut)), a = absOn(me.id, d);
         return `<div class="day${d === today() ? " today" : ""}"><div class="d">${esc(shortDate(d).split(" ")[0])}<small>${esc(shortDate(d).split(" ").slice(1).join(" "))}</small></div>
-        <div class="list">${a ? `<div class="shift">${tag([ABT[a.type], "no"])}</div>` : ds.length ? ds.map((s) => `<div class="shift"><b>${hm(s.debut)} → ${hm(s.fin)}</b><span class="mute">${[s.site_id !== me.site_id ? "à " + esc(siteName(s.site_id)) : "", esc(s.poste || ""), dur(shiftMinutes(s))].filter(Boolean).join(" · ")}</span></div>`).join("") : `<span class="mute">Repos</span>`}</div></div>`; }).join("")}
-      </section>`;
-    return actions(main, { wk });
+        <div class="list">${a ? `<div class="shift">${tag([ABT[a.type], "no"])}</div>` : ds.length ? ds.map((s) => { const o = offerOf(s);
+          return `<div class="shift"><b>${hm(s.debut)} → ${hm(s.fin)}</b><span class="mute">${[s.site_id !== me.site_id ? "à " + esc(siteName(s.site_id)) : "", esc(s.poste || ""), dur(shiftMinutes(s))].filter(Boolean).join(" · ")}</span>
+          ${o ? tag([o.statut === "ouvert" ? "Proposé à l'échange" : `${esc(o.to_nom)} le reprend · à valider`, "wait"]) : d >= today() && s.site_id === me.site_id ? `<button class="btn ghost small" data-act="offer" data-id="${s.id}" data-t="${esc(shortDate(d))} ${hm(s.debut)}–${hm(s.fin)}">Échanger</button>` : ""}</div>`; }).join("") : `<span class="mute">Repos</span>`}</div></div>`; }).join("")}
+      </section>
+      ${swapsEmploye(sw)}`;
+    return actions(main, { wk, ...swapActions(), offer: (b) => offerSheet(b.dataset.id, b.dataset.t) });
   }
 
   const site = curSite();
@@ -789,7 +800,9 @@ async function viewPlanning(main) {
   };
   const others = (sid) => [...people.filter((p) => p.actif && (me.role === "patron" || p.role === "employe")), ...directory.filter((d) => !people.some((p) => p.id === d.id))]
     .filter((p) => !rowsFor(sid).some((r) => r.id === p.id));
+  const sw = (await api.swaps().catch(() => [])).filter((w) => !site || w.site_id === site);
   main.innerHTML = `${head}<p class="mute">Touchez une case pour ajouter ou modifier un créneau. Chaque employé ne voit que le sien.</p>
+    ${swapsManager(sw)}
     ${list.map((sid) => { const ppl = rowsFor(sid);
       return `<section class="list"><div class="row between"><h2>${esc(siteName(sid))}</h2><div class="row">
         ${others(sid).length ? `<button class="btn mint small" data-act="addrow" data-s="${sid}">+ Ajouter une personne</button>` : ""}
@@ -803,7 +816,7 @@ async function viewPlanning(main) {
       <tr><td class="mute">En poste</td>${days.map((d) => `<td class="mute">${new Set(sh.filter((x) => x.site_id === sid && x.work_date === d).map((x) => x.user_id)).size}</td>`).join("")}<td></td></tr>
       </tbody></table></div></section>`; }).join("")}`;
   actions(main, {
-    wk,
+    wk, ...swapActions(),
     cell: (b) => shiftSheet(b.dataset.u, b.dataset.d, b.dataset.s, dayShifts(sh, b.dataset.u, b.dataset.d)),
     addrow: (b) => {
       const sid = b.dataset.s, cand = others(sid);
@@ -828,6 +841,46 @@ async function viewPlanning(main) {
       }
       toast(`${n} créneau(x) recopié(s)`); render();
     },
+  });
+}
+
+/* Échanges de créneaux : proposé par l'employé, repris par un collègue, validé par le responsable. */
+const swapWhen = (w) => `${esc(shortDate(w.work_date))} · ${hm(w.debut)}–${hm(w.fin)}${w.poste ? " · " + esc(w.poste) : ""}`;
+const SWS = { ouvert: ["En attente d'un collègue", "wait"], accepte: ["À valider par le responsable", "wait"], valide: ["Validé", "ok"], refuse: ["Refusé", "no"], annule: ["Annulé", "no"] };
+function swapsEmploye(sw) {
+  const offers = sw.filter((w) => w.statut === "ouvert" && w.from_user !== me.id);
+  const mine = sw.filter((w) => w.from_user === me.id || w.to_user === me.id);
+  if (!offers.length && !mine.length) return `<p class="mute" style="margin-top:14px">Un empêchement ? Touche « Échanger » sur un de tes créneaux : tes collègues libres ce jour-là sont prévenus, et ton responsable valide.</p>`;
+  return `${offers.length ? `<section class="list"><h2>Créneaux à reprendre</h2>${offers.map((w) => `<article class="item"><div class="row between"><h3>${swapWhen(w)}</h3>${tag([siteName(w.site_id), "info"])}</div>
+      <p>Proposé par <b>${esc(w.from_nom)}</b>${w.note ? ` : « ${esc(w.note)} »` : ""}</p>
+      <div class="row"><button class="btn small" data-act="take" data-id="${w.id}">Je le prends</button></div></article>`).join("")}</section>` : ""}
+    ${mine.length ? `<section class="list"><h2>Mes échanges</h2>${mine.map((w) => `<article class="item"><div class="row between"><h3>${swapWhen(w)}</h3>${tag(SWS[w.statut])}</div>
+      <p class="mute">${w.from_user === me.id ? (w.to_nom ? `${esc(w.to_nom)} le reprend` : "Proposé à tes collègues") : `Tu reprends le créneau de ${esc(w.from_nom)}`}</p>
+      ${w.from_user === me.id && ["ouvert", "accepte"].includes(w.statut) ? `<div class="row"><button class="btn ghost small" data-act="swcancel" data-id="${w.id}">Annuler la proposition</button></div>` : ""}</article>`).join("")}</section>` : ""}`;
+}
+function swapsManager(sw) {
+  const todo = sw.filter((w) => w.statut === "accepte"), open = sw.filter((w) => w.statut === "ouvert");
+  if (!todo.length && !open.length) return "";
+  return `<section class="list"><h2>Échanges de créneaux</h2>
+    ${todo.map((w) => `<article class="item unread"><div class="row between"><h3>${swapWhen(w)}</h3>${tag([siteName(w.site_id), "info"])}</div>
+      <p><b>${esc(w.to_nom)}</b> reprend le créneau de <b>${esc(w.from_nom)}</b>${w.note ? ` · « ${esc(w.note)} »` : ""}</p>
+      <div class="row"><button class="btn mint small" data-act="swok" data-id="${w.id}">Valider l'échange</button><button class="btn ghost small" data-act="swno" data-id="${w.id}">Refuser</button></div></article>`).join("")}
+    ${open.map((w) => `<article class="item"><div class="row between"><h3>${swapWhen(w)}</h3>${tag(SWS.ouvert)}</div>
+      <p class="mute">${esc(w.from_nom)} cherche quelqu'un pour le reprendre${w.note ? ` · « ${esc(w.note)} »` : ""}</p>
+      <div class="row"><button class="btn ghost small" data-act="swcancel" data-id="${w.id}">Annuler</button></div></article>`).join("")}</section>`;
+}
+const swapActions = () => ({
+  take: async (b) => { await run(() => api.swapTake(b.dataset.id), "C'est noté : ton responsable doit valider"); render(); },
+  swcancel: async (b) => { await run(() => api.swapCancel(b.dataset.id), "Proposition annulée"); render(); },
+  swok: async (b) => { await run(() => api.swapDecide(b.dataset.id, true), "Échange validé : le planning est à jour"); render(); },
+  swno: async (b) => { await run(() => api.swapDecide(b.dataset.id, false), "Échange refusé"); render(); },
+});
+function offerSheet(id, when) {
+  openSheet(`<h2>Proposer ce créneau</h2><p><b>${esc(when)}</b></p>
+    <p class="mute">Tes collègues de la boutique qui ne travaillent pas ce jour-là reçoivent une notification. Le premier qui accepte le reprend, puis ton responsable valide. Tant que ce n'est pas validé, le créneau reste à toi.</p>
+    <form id="of" class="list"><label class="f">Petit mot (facultatif)<input name="note" maxlength="120" placeholder="ex. rendez-vous médical"></label>
+    <div class="row"><button class="btn">Proposer à mes collègues</button><button type="button" class="btn ghost" data-close>Annuler</button></div></form>`, (p) => {
+    p.querySelector("#of").onsubmit = async (e) => { e.preventDefault(); await run(() => api.swapOffer(id, formData(e.target).note.trim()), "Proposé à tes collègues"); closeSheet(); render(); };
   });
 }
 
@@ -1157,7 +1210,7 @@ const VIEWS = { accueil: viewAccueil, heures: viewHeures, planning: viewPlanning
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.4"; // garder identique à version.json
+const APP_VERSION = "2026-12-07.5"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

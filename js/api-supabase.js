@@ -114,6 +114,12 @@ class SupabaseApi {
     const h = new Set(hid.map((x) => x.message_id));
     return list.filter((m) => !h.has(m.id));
   }
+  // Échanges de créneaux
+  async swaps() { return ok(await this.sb.rpc("swaps")); }
+  async swapOffer(shift, note) { return ok(await this.sb.rpc("swap_offer", { p_shift: shift, p_note: note || "" })); }
+  async swapTake(id) { ok(await this.sb.rpc("swap_take", { p_id: id })); }
+  async swapDecide(id, okk) { ok(await this.sb.rpc("swap_decide", { p_id: id, p_ok: okk })); }
+  async swapCancel(id) { ok(await this.sb.rpc("swap_cancel", { p_id: id })); }
   async hideSent(id) { ok(await this.sb.from("sent_hidden").upsert({ user_id: this.me.id, message_id: id }, { ignoreDuplicates: true })); }
   async free(date, site) {
     const [people, sh, ab] = await Promise.all([

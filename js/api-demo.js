@@ -150,6 +150,36 @@ export class DemoApi {
   async markRead(id) { const r = this.rec(id); if (r && !r.read_at) { r.read_at = new Date().toISOString(); this.save(); } }
   async hideMessage(id) { const r = this.rec(id); if (r) { r.masque = true; r.read_at ||= new Date().toISOString(); this.save(); } }
   async answerDispo(id, rep) { const r = this.rec(id); r.reponse = rep; r.read_at ||= new Date().toISOString(); this.save(); }
+  // Échanges de créneaux (mêmes règles que la base)
+  async swaps() {
+    const me = this.me, t = new Date().toISOString().slice(0, 10), nom = (id) => this.db.people.find((p) => p.id === id)?.prenom || null;
+    return (this.db.swaps ||= []).map((w) => { const s = this.db.shifts.find((x) => x.id === w.shift_id); return s && { ...w, work_date: s.work_date, debut: s.debut, fin: s.fin, poste: s.poste, from_nom: nom(w.from_user), to_nom: nom(w.to_user) }; })
+      .filter((w) => w && w.work_date >= t && (w.from_user === me.id || w.to_user === me.id || this.manages(w.site_id)
+        || (w.statut === "ouvert" && me.role === "employe" && me.site_id === w.site_id && !this.db.shifts.some((o) => o.user_id === me.id && o.work_date === w.work_date))))
+      .filter((w) => ["ouvert", "accepte"].includes(w.statut) || Date.now() - Date.parse(w.created_at) < 7 * 864e5)
+      .sort((a, b) => (a.work_date + a.debut).localeCompare(b.work_date + b.debut));
+  }
+  async swapOffer(shiftId, note) {
+    const s = this.db.shifts.find((x) => x.id === shiftId); this.guard(s && s.user_id === this.me.id);
+    if ((this.db.swaps ||= []).some((w) => w.shift_id === shiftId && ["ouvert", "accepte"].includes(w.statut))) throw new Error("Ce créneau est déjà proposé");
+    this.db.swaps.push({ id: uid(), shift_id: shiftId, site_id: s.site_id, from_user: this.me.id, to_user: null, note: note || "", statut: "ouvert", created_at: new Date().toISOString() }); this.save();
+  }
+  async swapTake(id) {
+    const w = (this.db.swaps ||= []).find((x) => x.id === id); if (!w || w.statut !== "ouvert") throw new Error("Ce créneau n'est plus disponible");
+    const s = this.db.shifts.find((x) => x.id === w.shift_id); this.guard(this.me.role === "employe" && this.me.site_id === w.site_id && this.me.id !== w.from_user);
+    if (this.db.shifts.some((o) => o.user_id === this.me.id && o.work_date === s.work_date)) throw new Error("Tu travailles déjà ce jour-là");
+    w.to_user = this.me.id; w.statut = "accepte"; this.save();
+  }
+  async swapDecide(id, ok) {
+    const w = (this.db.swaps ||= []).find((x) => x.id === id); this.guard(w && this.manages(w.site_id));
+    if (w.statut !== "accepte") throw new Error("Personne n'a encore repris ce créneau");
+    if (ok) { const s = this.db.shifts.find((x) => x.id === w.shift_id); if (this.db.shifts.some((o) => o.user_id === w.to_user && o.work_date === s.work_date)) throw new Error("Cette personne a déjà un créneau ce jour-là"); s.user_id = w.to_user; }
+    w.statut = ok ? "valide" : "refuse"; this.save();
+  }
+  async swapCancel(id) {
+    const w = (this.db.swaps ||= []).find((x) => x.id === id); this.guard(w && ["ouvert", "accepte"].includes(w.statut) && (w.from_user === this.me.id || this.manages(w.site_id)));
+    w.statut = "annule"; this.save();
+  }
   async hideSent(id) { (this.db.sentHidden ||= []).push(this.me.id + ":" + id); this.save(); }
   async sent() {
     const mine = this.db.messages.filter((m) => m.sender_id === this.me.id || this.me.role === "patron");
