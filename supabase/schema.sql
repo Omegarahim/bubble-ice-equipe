@@ -560,3 +560,22 @@ language sql security definer set search_path = public, auth as $$
 $$;
 revoke execute on function public.kill_sessions(uuid) from public, anon, authenticated;
 grant execute on function public.kill_sessions(uuid) to service_role;
+
+-- Récap hebdo par mail (demande Rahim) : fonction "recap" (Brevo), dimanche 7 h heure de Paris.
+-- pg_cron appelle à 05:00 et 06:00 UTC ; la fonction n'envoie que s'il est 7 h à Paris.
+alter table public.push_config add column if not exists recap_to text, add column if not exists recap_from text;
+create extension if not exists pg_cron;
+create or replace function public.recap_hook() returns void
+language plpgsql security definer set search_path = public as $$
+declare s text;
+begin
+  select hook_secret into s from push_config where id = 1;
+  perform net.http_post(
+    url := 'https://fnmpnexxwixhugfkrblq.supabase.co/functions/v1/recap',
+    body := '{}'::jsonb,
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-hook-secret', s),
+    timeout_milliseconds := 30000);
+end $$;
+revoke execute on function public.recap_hook() from public, anon, authenticated;
+-- select cron.schedule('recap-hebdo-ete', '0 5 * * 0', 'select public.recap_hook()');
+-- select cron.schedule('recap-hebdo-hiver', '0 6 * * 0', 'select public.recap_hook()');
