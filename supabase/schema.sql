@@ -1349,3 +1349,6 @@ exception when others then return null;
 end $$;
 revoke execute on function public.copilote_reveil() from public, anon, authenticated;
 create trigger copilote_reveil after insert on public.copilote for each row execute function public.copilote_reveil();
+
+-- v2026-12-08.16 (demande Rahim) : actualités « patrons seulement » (compte Admin), réponse possible des patrons.
+-- news.cible 'equipe' | 'patrons' ; policies news_read/insert/update/remove modifiées ; push_on_news envoie aux patrons si cible = 'patrons'.

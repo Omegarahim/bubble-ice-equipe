@@ -111,19 +111,20 @@ export class DemoApi {
   async sites() { return this.db.sites; }
   async news() {
     const m = this.me, now = new Date().toISOString(), boss = ["patron", "admin"].includes(m.role);
-    return (this.db.news || []).filter((n) => n.expires_at > now && (boss || !n.site_id || n.site_id === m.site_id))
+    return (this.db.news || []).filter((n) => n.expires_at > now && (boss || (n.cible !== "patrons" && (!n.site_id || n.site_id === m.site_id))))
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
   }
   async saveNews(row) {
     this.guard(["patron", "admin"].includes(this.me.role));
     this.db.news = this.db.news || [];
-    const { titre, corps, site_id, expires_at } = row, now = new Date().toISOString();
+    const { titre, corps, site_id, expires_at } = row, now = new Date().toISOString(), cible = row.cible === "patrons" ? "patrons" : "equipe";
+    this.guard(cible === "equipe" || this.me.role === "admin");
     const n = row.id && this.db.news.find((x) => x.id === row.id);
-    if (n) Object.assign(n, { titre, corps, site_id, expires_at, updated_at: now });
-    else this.db.news.push({ id: uid(), author_id: this.me.id, author_nom: this.me.prenom, titre, corps, site_id, expires_at, created_at: now, updated_at: now });
+    if (n) { this.guard(n.cible !== "patrons" || n.author_id === this.me.id); Object.assign(n, { titre, corps, site_id, expires_at, cible, updated_at: now }); }
+    else this.db.news.push({ id: uid(), author_id: this.me.id, author_nom: this.me.prenom, titre, corps, site_id, expires_at, cible, created_at: now, updated_at: now });
     this.save();
   }
-  async removeNews(id) { this.guard(["patron", "admin"].includes(this.me.role)); this.db.news = (this.db.news || []).filter((x) => x.id !== id); this.save(); }
+  async removeNews(id) { this.guard(["patron", "admin"].includes(this.me.role)); const n = (this.db.news || []).find((x) => x.id === id); this.guard(!n || n.cible !== "patrons" || n.author_id === this.me.id); this.db.news = (this.db.news || []).filter((x) => x.id !== id); this.save(); }
   async updateSite(id, patch) { this.guard(["patron", "admin"].includes(this.me?.role)); Object.assign(this.db.sites.find((s) => s.id === id), patch); this.save(); }
   async people(site) {
     return this.db.people.filter((p) => (p.id === this.me.id || this.manages(p.site_id)) && (!site || p.site_id === site)).map((p) => this.clean(p));
@@ -264,7 +265,7 @@ export class DemoApi {
   async contacts() {
     const order = { patron: 0, responsable: 1, employe: 2 };
     return this.db.people.filter((p) => this.canMessage(p)).map((p) => this.clean(p))
-      .sort((a, b) => order[a.role] - order[b.role] || a.site_id.localeCompare(b.site_id) || a.prenom.localeCompare(b.prenom));
+      .sort((a, b) => (order[a.role] ?? 0) - (order[b.role] ?? 0) || (a.site_id || "").localeCompare(b.site_id || "") || a.prenom.localeCompare(b.prenom));
   }
   async sendMessage({ cible, titre, corps, user, site, date, debut, fin }) {
     const me = this.me;

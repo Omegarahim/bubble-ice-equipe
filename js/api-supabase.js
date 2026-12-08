@@ -66,9 +66,9 @@ class SupabaseApi {
   // Actualités : la base ne renvoie aux employés que celles en cours de leur boutique (RLS news_read).
   async news() { return ok(await this.sb.from("news").select("*").gt("expires_at", new Date().toISOString()).order("created_at", { ascending: false })); }
   async saveNews(row) {
-    const { id, titre, corps, site_id, expires_at } = row;
-    const r = id ? await this.sb.from("news").update({ titre, corps, site_id, expires_at }).eq("id", id).select("id")
-      : await this.sb.from("news").insert({ titre, corps, site_id, expires_at, author_id: this.me.id }).select("id");
+    const { id, titre, corps, site_id, expires_at } = row, cible = row.cible === "patrons" ? "patrons" : "equipe";
+    const r = id ? await this.sb.from("news").update({ titre, corps, site_id, expires_at, cible }).eq("id", id).select("id")
+      : await this.sb.from("news").insert({ titre, corps, site_id, expires_at, cible, author_id: this.me.id }).select("id");
     ok(r); if (!r.data?.length) throw new Error("Enregistrement refusé");
   }
   async removeNews(id) { const r = await this.sb.from("news").delete().eq("id", id).select("id"); ok(r); if (!r.data?.length) throw new Error("Suppression refusée"); }

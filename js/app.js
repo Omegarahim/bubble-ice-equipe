@@ -588,16 +588,26 @@ function bindFolds(root) {
 /* ---------------- Actualités (publiées par les patrons et l'administrateur) ---------------- */
 const NEWS_DUR = [[1, "1 jour"], [3, "3 jours"], [7, "1 semaine"], [30, "1 mois"]];
 const newsEnd = (iso) => new Date(iso).toLocaleString("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-const newsFor = (n) => (n.site_id ? "Équipe de " + siteName(n.site_id) : "Tous les employés");
+const newsFor = (n) => (n.cible === "patrons" ? "Patrons seulement" : n.site_id ? "Équipe de " + siteName(n.site_id) : "Tous les employés");
 // Ce que voient les employés et responsables : les actualités en cours de leur boutique, sur fond jaune.
 function newsCards(list) {
   return list.map((n) => `<section class="card news"><p class="news-k">📰 Actualité · de ${esc(n.author_nom || "la direction")}</p>
     <h2>${esc(n.titre)}</h2>${n.corps ? `<p class="pre">${esc(n.corps)}</p>` : ""}</section>`).join("");
 }
+// Actualités « patrons seulement » de l'Administrateur, vues par les patrons : avec un bouton pour lui répondre.
+// (Jamais affiché aux employés / responsables : la base ne leur renvoie pas ces actualités.)
+function newsForBosses(list) {
+  if (me.role !== "patron") return "";
+  return list.filter((n) => n.cible === "patrons").map((n) => `<section class="card news"><p class="news-k">📰 Actualité pour les patrons · de ${esc(n.author_nom || "l'Administrateur")}</p>
+    <h2>${esc(n.titre)}</h2>${n.corps ? `<p class="pre">${esc(n.corps)}</p>` : ""}
+    ${n.author_id ? `<button class="btn small" data-act="newsreply" data-id="${n.id}">Répondre à ${esc((n.author_nom || "l'Administrateur").replace(/\s*\(Administrateur\)/, ""))}</button>` : ""}</section>`).join("");
+}
 // Patrons et administrateur : bouton jaune + actualités en cours, modifiables et supprimables.
-function newsBoss(list) {
+// Les actualités « patrons » de l'Administrateur ne se gèrent que depuis son compte.
+function newsBoss(all) {
   if (!isBoss()) return "";
-  return `<button class="btn news-btn" data-act="newsadd">📰 Nouvelle actualité</button>
+  const list = isAdmin() ? all : all.filter((n) => n.cible !== "patrons");
+  return `${newsForBosses(all)}<button class="btn news-btn" data-act="newsadd">📰 Nouvelle actualité</button>
     ${list.length ? foldBlock("news", `Actualités en cours · ${list.length}`, true, `<section class="list">${list.map((n) => `<article class="item news">
       <div class="row between"><h3>${esc(n.titre)}</h3><span class="tag info">${esc(newsFor(n))}</span></div>
       ${n.corps ? `<p class="pre">${esc(n.corps)}</p>` : ""}
@@ -613,16 +623,17 @@ function newsSheet(n) {
       <label class="f">Titre<input name="titre" required maxlength="120" value="${esc(n?.titre || "")}" placeholder="ex. Nouvelle saveur cette semaine"></label>
       <label class="f">Message<textarea name="corps" maxlength="2000" placeholder="Le texte de l'actualité">${esc(n?.corps || "")}</textarea></label>
       <label class="f">Reste affichée<select name="duree">${n ? `<option value="keep">Jusqu'au ${esc(newsEnd(n.expires_at))} (inchangé)</option>` : ""}${durs}</select></label>
-      <label class="f">Pour<select name="site_id"><option value="">Tous les employés (3 boutiques)</option>
+      <label class="f">Pour<select name="site_id">${isAdmin() ? `<option value="__patrons" ${n?.cible === "patrons" ? "selected" : ""}>Uniquement les patrons (ils pourront te répondre)</option>` : ""}<option value="" ${n && n.cible !== "patrons" && !n.site_id ? "selected" : ""}>Tous les employés (3 boutiques)</option>
         ${sites.map((x) => `<option value="${x.id}" ${n?.site_id === x.id ? "selected" : ""}>Seulement l'équipe de ${esc(siteName(x.id))}</option>`).join("")}</select></label>
       <button class="btn">${n ? "Enregistrer" : "Publier l'actualité"}</button>
-      ${n ? "" : `<p class="mute">Les employés concernés recevront une notification « Nouvelle actualité ».</p>`}</form>`, (p) => {
+      ${n ? "" : `<p class="mute">Les personnes concernées recevront une notification « Nouvelle actualité ».</p>`}</form>`, (p) => {
     const f = p.querySelector("#nf");
     f.onsubmit = async (e) => {
       e.preventDefault();
       const d = f.duree.value;
       const expires_at = d === "keep" ? n.expires_at : new Date(Date.now() + Number(d) * 86400000).toISOString();
-      await run(() => api.saveNews({ id: n?.id, titre: f.titre.value.trim(), corps: f.corps.value.trim(), site_id: f.site_id.value || null, expires_at }),
+      const pat = f.site_id.value === "__patrons";
+      await run(() => api.saveNews({ id: n?.id, titre: f.titre.value.trim(), corps: f.corps.value.trim(), site_id: pat ? null : f.site_id.value || null, cible: pat ? "patrons" : "equipe", expires_at }),
         n ? "Actualité modifiée" : "Actualité publiée");
       closeSheet(); render();
     };
@@ -633,7 +644,8 @@ function newsActions(list) {
   return {
     newsadd: () => newsSheet(null),
     newsedit: (b) => newsSheet(list.find((x) => x.id === b.dataset.id)),
-    newsdel: (b) => askSure("Supprimer cette actualité ?", "Elle disparaîtra tout de suite de la page d'accueil des employés.", "Oui, supprimer",
+    newsreply: (b) => { const n = list.find((x) => x.id === b.dataset.id); if (n && n.cible === "patrons" && me.role === "patron") composeSheet("un", { user: n.author_id, admin: true, titre: "Re : " + n.titre }); },
+    newsdel: (b) => askSure("Supprimer cette actualité ?", "Elle disparaîtra tout de suite de la page d'accueil des personnes concernées.", "Oui, supprimer",
       async () => { await run(() => api.removeNews(b.dataset.id), "Actualité supprimée"); render(); }),
   };
 }
@@ -1753,7 +1765,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.15"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.16"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
