@@ -1308,3 +1308,24 @@ begin
   end if;
   return coalesce((select jsonb_agg(jsonb_build_object('n', n, 'data', data) order by n) from copilote_captures where demande_id = p_id), '[]'::jsonb);
 end $$;
+-- Copie immédiate de chaque demande Copilote dans la boîte de l'administrateur (Rahim).
+create or replace function public.copilote_copie() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare mid uuid; auteur text;
+begin
+  select prenom || coalesce(' ' || nullif(nom, ''), '') into auteur from profiles where id = new.user_id;
+  insert into messages (sender_id, sender_nom, kind, titre, corps)
+  values (null, 'Copilote autonome', 'systeme', 'Copilote #' || new.id || ' : ' || new.titre,
+    'De : ' || coalesce(auteur, '?') || E'\n' ||
+    'Nature : ' || case new.nature when 'modification' then 'Demander une modification'
+      when 'fonctionnalite' then 'Demander une nouvelle fonctionnalité' when 'erreur' then 'Signaler une erreur à corriger'
+      else 'Demander de l''aide à propos de l''appli' end || E'\n' ||
+    case when new.nb_captures > 0 then 'Captures : ' || new.nb_captures || E'\n' else '' end || E'\n' || new.corps)
+  returning id into mid;
+  insert into message_recipients (message_id, user_id)
+  select mid, id from profiles where role = 'admin' and actif;
+  return null;
+exception when others then return null;
+end $$;
+revoke execute on function public.copilote_copie() from public, anon, authenticated;
+create trigger copilote_copie after insert on public.copilote for each row execute function public.copilote_copie();

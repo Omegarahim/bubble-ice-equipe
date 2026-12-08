@@ -241,7 +241,8 @@ function route() {
 async function refreshBadges() {
   const inbox = await api.inbox();
   unread = inbox.filter((m) => !m.read_at).length;
-  if (isMgr()) {
+  // L'administrateur voit les demandes mais n'y répond pas : pas de pastille sur Demandes pour lui.
+  if (isMgr() && !isAdmin()) {
     const [ab, rq] = await Promise.all([api.absences(), api.requests()]);
     pending = ab.filter((a) => a.statut === "en_attente" && a.user_id !== me.id).length + rq.filter((r) => r.statut === "ouverte" && r.user_id !== me.id).length;
   }
@@ -1724,7 +1725,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.8"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.9"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
