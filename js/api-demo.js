@@ -95,6 +95,12 @@ export class DemoApi {
   async tutoSeen() { return !!this.me.tuto_vu; }
   async markTutoSeen() { this.me.tuto_vu = true; const p = this.db.people.find((x) => x.id === this.me.id); if (p) p.tuto_vu = true; this.save(); }
   async surprise() { return null; }
+  // Copilote autonome : pas disponible en démo.
+  async copiloteOn() { return false; }
+  async copiloteTutoSeen() { return true; }
+  async markCopiloteTuto() {}
+  async copiloteList() { return []; }
+  async copiloteSend() { throw new Error("Pas disponible en démo"); }
   async markSurpriseSeen() {}
   async pushKey() { throw new Error("Les notifications marchent dans la vraie appli, pas dans la démo"); }
   async savePush() {}

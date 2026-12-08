@@ -192,6 +192,17 @@ class SupabaseApi {
     if (error) return /JWT|session|auth/i.test(error.message) ? false : null;
     return !!data?.actif;
   }
+  // Copilote autonome
+  async copiloteOn() { return !!ok(await this.sb.rpc("copilote_on")); }
+  async copiloteTutoSeen() { try { if (localStorage.getItem("bubble-copi-tuto-" + this.me.id)) return true; } catch {} return !!this.me.copilote_tuto; }
+  async markCopiloteTuto() { try { localStorage.setItem("bubble-copi-tuto-" + this.me.id, "1"); } catch {} this.me.copilote_tuto = true; ok(await this.sb.rpc("copilote_tuto_vu")); }
+  async copiloteList() { return ok(await this.sb.from("copilote").select("id, nature, titre, corps, nb_captures, statut, reponse, created_at, updated_at").eq("user_id", this.me.id).order("created_at", { ascending: false }).limit(50)); }
+  async copiloteSend({ nature, titre, corps, captures = [] }) {
+    const caps = captures.slice(0, 3);
+    const d = ok(await this.sb.from("copilote").insert({ user_id: this.me.id, nature, titre, corps, nb_captures: caps.length }).select("id").single());
+    if (caps.length) ok(await this.sb.from("copilote_captures").insert(caps.map((data, i) => ({ demande_id: d.id, n: i + 1, data }))));
+    return d.id;
+  }
   async bootstrap(p) { return this.fn({ action: "bootstrap", ...p }); }
   async resetPatron(secret) { return this.fn({ action: "reset_patron", secret }); }
   async adminAccount(secret) { return this.fn({ action: "admin", secret }); }

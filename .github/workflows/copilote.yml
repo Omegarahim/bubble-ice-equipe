@@ -1,0 +1,35 @@
+# Copilote autonome : relève toutes les 15 minutes le compteur public des demandes en attente
+# (Supabase, fonction copilote_etat, lecture seule). Quand une nouvelle demande arrive, laisse un
+# commentaire sur la pull request « boîte aux lettres » (n° 1), ce qui réveille Claude.
+# Aucune donnée de l'appli ne passe ici : seulement deux nombres.
+name: Copilote autonome
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+permissions:
+  pull-requests: write
+  issues: write
+concurrency: copilote
+jobs:
+  releve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      SB_URL: https://fnmpnexxwixhugfkrblq.supabase.co
+      SB_ANON: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZubXBuZXh4d2l4aHVnZmtyYmxxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NzYwODksImV4cCI6MjExMjE1MjA4OX0.fSJ6hCGaOa4yuh1VE1Hak1IbII2mLWaaKiYhiao0WEs
+      BOITE: 1
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Relever le compteur
+        run: |
+          etat=$(curl -sf -X POST "$SB_URL/rest/v1/rpc/copilote_etat" -H "apikey: $SB_ANON" -H "Authorization: Bearer $SB_ANON" -H "Content-Type: application/json" -d '{}')
+          echo "État : $etat"
+          attente=$(echo "$etat" | jq -r .attente); dernier=$(echo "$etat" | jq -r .dernier)
+          [ "$attente" -gt 0 ] || { echo "Rien en attente"; exit 0; }
+          # Dernier numéro déjà signalé (lu dans les commentaires de la boîte aux lettres)
+          vu=$(gh api "repos/$GITHUB_REPOSITORY/issues/$BOITE/comments?per_page=100" --jq '[.[] | .body | capture("demande #(?<n>[0-9]+)") | .n | tonumber] | max // 0')
+          echo "Déjà signalé : $vu"
+          if [ "$dernier" -gt "$vu" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$BOITE/comments" -f body="Copilote : nouvelle demande #$dernier ($attente en attente)."
+          fi

@@ -63,3 +63,14 @@ const PATRON = [
 ];
 
 export const tutoCards = (role) => ({ patron: PATRON, responsable: RESPONSABLE, employe: EMPLOYE }[role] || EMPLOYE);
+
+// Copilote autonome : explication montrée à l'ouverture de l'onglet (jusqu'à « ne me le montre plus »).
+export const COPILOTE_CARDS = [
+  { emoji: "🪄", title: "Le Copilote autonome", text: "Une idée pour améliorer l'appli, une erreur à corriger, une question ? Écris-la ici : <b>Claude</b>, l'assistant qui construit l'appli, la lit et s'en occupe tout seul." },
+  { emoji: "🧭", title: "Comment ça marche", text: "1. Choisis la <b>nature</b> de la demande.<br>2. Donne-lui un <b>titre</b> court.<br>3. <b>Explique</b> en détail.<br>4. Ajoute <b>1 à 3 captures d'écran</b> si ça aide.<br>5. Touche <b>Abracadabra</b>." },
+  { emoji: "✍️", title: "Une demande très claire", text: "<b>Une seule demande par envoi.</b> Dis <b>où</b> (quel onglet, quel bouton), <b>ce qui se passe</b> aujourd'hui et <b>ce que tu veux</b> à la place.<br>Ex. : « Dans Heures, ajouter une colonne Desserts après Boissons. » Plus c'est précis, plus c'est rapide." },
+  { emoji: "📸", title: "Les captures d'écran", text: "Facultatives, <b>3 au maximum</b>. Fais une capture de l'écran concerné (sur iPhone : bouton du côté + volume haut), puis <b>+ Ajouter une capture</b>. Très utile pour montrer une erreur." },
+  { emoji: "⏱️", title: "Le délai", text: "Les demandes sont relevées <b>automatiquement toutes les 15 à 30 minutes</b> environ. Tu n'as rien d'autre à faire : tu peux fermer l'appli." },
+  { emoji: "🔔", title: "Le suivi", text: "Une notification à chaque étape : <b>« Modification en cours. »</b> quand le travail démarre, <b>« Traitée »</b> quand c'est en ligne, ou <b>« Demande envoyée à Rahim. »</b> si elle sort des limites. Tes demandes et leur statut sont en bas de la page Copilote." },
+  { emoji: "🛡️", title: "Les limites", text: "Le Copilote corrige et améliore l'appli. Il ne touche <b>jamais seul</b> aux accès, aux comptes ni aux données (rien n'est supprimé) : ces demandes-là, ou les demandes pas claires, partent chez <b>Rahim</b>." },
+];

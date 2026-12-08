@@ -232,3 +232,14 @@ details.fold:not([open])>summary .chev{transform:rotate(-90deg)}
 .news-k{font-size:.8rem;font-weight:700;text-transform:uppercase;letter-spacing:.03em;opacity:.8;margin:0}
 .btn.news-btn{background:#ffd43b;color:#3d3200;justify-self:start}
 .item.news .meta{color:inherit;opacity:.75}
+/* Copilote autonome */
+div.f{display:grid;gap:6px}
+.flab{font-weight:700;font-size:14px}
+.cshots{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.cshot{margin:0;display:grid;gap:6px;justify-items:center}
+.cshot img{width:96px;height:150px;object-fit:cover;border-radius:12px;border:1px solid var(--line)}
+.cadd{cursor:pointer}
+.btn.abra{font-size:18px;padding:14px 22px;background:linear-gradient(135deg,#e2336b,#7b5cff);color:#fff}
+.tuto-pic.emoji{height:min(30vh,240px)}
+.tuto-pic.emoji span{font-size:110px;line-height:1}
+.tuto-final{display:grid;gap:10px;margin-top:6px}

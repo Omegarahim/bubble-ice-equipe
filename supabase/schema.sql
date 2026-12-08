@@ -1176,3 +1176,135 @@ begin
 end $$;
 revoke execute on function public.alerte_remplacements() from public, anon, authenticated;
 select cron.schedule('alerte-remplacements', '0 * * * *', 'select public.alerte_remplacements()');
+-- ============ COPILOTE AUTONOME (demande Rahim, 2026-12-08) ============
+-- Demandes d'amélioration envoyées depuis l'appli, traitées par Claude.
+-- Phase de test : seulement le compte administrateur (copilote_config.roles).
+create table if not exists public.copilote_config (
+  id      int primary key default 1 check (id = 1),
+  roles   text[] not null default '{admin}',
+  secret  text not null default encode(extensions.gen_random_bytes(24), 'hex')
+);
+insert into public.copilote_config (id) values (1) on conflict do nothing;
+alter table public.copilote_config enable row level security;
+revoke all on public.copilote_config from anon, authenticated;
+
+create table if not exists public.copilote (
+  id          bigint generated always as identity primary key,
+  user_id     uuid not null default auth.uid() references public.profiles(id),
+  nature      text not null check (nature in ('modification','fonctionnalite','erreur','aide')),
+  titre       text not null check (length(titre) between 3 and 120),
+  corps       text not null check (length(corps) between 10 and 4000),
+  nb_captures int not null default 0 check (nb_captures between 0 and 3),
+  statut      text not null default 'en_attente' check (statut in ('en_attente','en_cours','traitee','envoyee_rahim')),
+  reponse     text,
+  notifie_at  timestamptz,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+alter table public.copilote enable row level security;
+
+create table if not exists public.copilote_captures (
+  demande_id bigint not null references public.copilote(id) on update cascade,
+  n          int not null check (n between 1 and 3),
+  data       text not null check (length(data) < 1500000 and data like 'data:image/%'),
+  primary key (demande_id, n)
+);
+alter table public.copilote_captures enable row level security;
+
+-- Le compte a-t-il accès au Copilote ?
+create or replace function public.copilote_on() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles p, copilote_config c
+    where p.id = auth.uid() and p.actif and p.role = any(c.roles));
+$$;
+revoke execute on function public.copilote_on() from public, anon;
+grant execute on function public.copilote_on() to authenticated;
+
+create policy copi_read on public.copilote for select to authenticated using (user_id = auth.uid());
+create policy copi_ins on public.copilote for insert to authenticated
+  with check (user_id = auth.uid() and statut = 'en_attente' and reponse is null and notifie_at is null and public.copilote_on());
+revoke update, truncate, references, trigger on public.copilote from anon, authenticated;
+revoke delete on public.copilote from anon, authenticated;
+
+create policy copi_cap_read on public.copilote_captures for select to authenticated
+  using (exists (select 1 from copilote d where d.id = demande_id and d.user_id = auth.uid()));
+create policy copi_cap_ins on public.copilote_captures for insert to authenticated
+  with check (exists (select 1 from copilote d where d.id = demande_id and d.user_id = auth.uid()
+    and d.statut = 'en_attente' and d.created_at > now() - interval '30 minutes'));
+revoke update, truncate, references, trigger on public.copilote_captures from anon, authenticated;
+revoke delete on public.copilote_captures from anon, authenticated;
+
+-- Tutoriel du Copilote : « ne me le montre plus »
+alter table public.profiles add column if not exists copilote_tuto boolean not null default false;
+create or replace function public.copilote_tuto_vu() returns void
+language sql security definer set search_path = public as $$
+  update profiles set copilote_tuto = true where id = auth.uid();
+$$;
+revoke execute on function public.copilote_tuto_vu() from public, anon;
+grant execute on function public.copilote_tuto_vu() to authenticated;
+
+-- Compteur pour la surveillance automatique (clé secrète, ne renvoie que des nombres).
+-- Les nouvelles demandes ne sont comptées « nouvelles » qu'une fois (notifie_at).
+create or replace function public.copilote_ping(p_secret text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare nb int; nv int;
+begin
+  if p_secret is null or p_secret <> (select secret from copilote_config where id = 1) then
+    raise exception 'refusé';
+  end if;
+  select count(*) into nb from copilote where statut = 'en_attente';
+  with x as (update copilote set notifie_at = now() where statut = 'en_attente' and notifie_at is null returning 1)
+  select count(*) into nv from x;
+  return jsonb_build_object('attente', nb, 'nouvelles', nv);
+end $$;
+revoke execute on function public.copilote_ping(text) from public;
+grant execute on function public.copilote_ping(text) to anon, authenticated;
+
+-- Captures d'une demande (pour le traitement, même clé secrète).
+create or replace function public.copilote_captures_dump(p_secret text, p_id bigint) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if p_secret is null or p_secret <> (select secret from copilote_config where id = 1) then
+    raise exception 'refusé';
+  end if;
+  return coalesce((select jsonb_agg(jsonb_build_object('n', n, 'data', data) order by n) from copilote_captures where demande_id = p_id), '[]'::jsonb);
+end $$;
+revoke execute on function public.copilote_captures_dump(text, bigint) from public;
+grant execute on function public.copilote_captures_dump(text, bigint) to anon, authenticated;
+
+-- Notification à l'auteur quand le statut change.
+create or replace function public.copilote_on_statut() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare b text;
+begin
+  new.updated_at := now();
+  if new.statut is distinct from old.statut then
+    b := case new.statut when 'en_cours' then 'Modification en cours.'
+                         when 'traitee' then 'Traitée'
+                         when 'envoyee_rahim' then 'Demande envoyée à Rahim.' end;
+    if b is not null then
+      perform push_notes(jsonb_build_array(jsonb_build_object('users', jsonb_build_array(new.user_id),
+        'title', 'Copilote : ' || left(new.titre, 60), 'body', b, 'url', '#copilote', 'tag', 'copilote-' || new.id)));
+    end if;
+  end if;
+  return new;
+end $$;
+revoke execute on function public.copilote_on_statut() from public, anon, authenticated;
+create trigger copilote_statut before update on public.copilote for each row execute function public.copilote_on_statut();
+-- Copilote : compteur public en lecture seule (pas de secret côté GitHub) + jeton court pour les captures.
+alter table public.copilote_config add column if not exists jeton text, add column if not exists jeton_exp timestamptz;
+revoke execute on function public.copilote_ping(text) from anon, authenticated;
+create or replace function public.copilote_etat() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('attente', count(*), 'dernier', coalesce(max(id), 0)) from copilote where statut = 'en_attente';
+$$;
+revoke execute on function public.copilote_etat() from public;
+grant execute on function public.copilote_etat() to anon, authenticated;
+create or replace function public.copilote_captures_dump(p_secret text, p_id bigint) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if p_secret is null or not exists (select 1 from copilote_config where id = 1 and jeton = p_secret and jeton_exp > now()) then
+    raise exception 'refusé';
+  end if;
+  return coalesce((select jsonb_agg(jsonb_build_object('n', n, 'data', data) order by n) from copilote_captures where demande_id = p_id), '[]'::jsonb);
+end $$;

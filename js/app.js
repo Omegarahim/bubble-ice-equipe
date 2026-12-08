@@ -2,7 +2,7 @@ import { ymd, parseYmd, addDays, today, mondayOf, nowHM, hm, workedMinutes, paus
   longDate, shortDate, numDate, ago } from "./util.js";
 import { DemoApi } from "./api-demo.js";
 import { createSupabaseApi } from "./api-supabase.js";
-import { tutoCards } from "./tuto.js";
+import { tutoCards, COPILOTE_CARDS } from "./tuto.js";
 import { analyse, siteStats, horairesOf, JOURS, CLEAN_TOLERANCE } from "./analyse.js";
 
 const cfg = window.BUBBLE_CONFIG || {};
@@ -10,7 +10,7 @@ const $app = document.getElementById("app");
 const $sheet = document.getElementById("sheet");
 const $toast = document.getElementById("toast");
 
-let api, me, sites = [], people = [], directory = [], siteFilter = null, unread = 0, pending = 0, view = "accueil";
+let api, me, sites = [], people = [], directory = [], siteFilter = null, unread = 0, pending = 0, view = "accueil", copiOn = false;
 const state = { tsSite: null, extra: {}, week: mondayOf(new Date()), tsDate: today(), tsMode: "jour", month: today().slice(0, 7), msgTab: null, dmTab: "traiter", monthEmp: null };
 
 const ROLE = { patron: "Patron", responsable: "Responsable", employe: "Employé·e", admin: "Administrateur" };
@@ -120,6 +120,7 @@ const ICON = {
   planning: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   messages: '<path d="M4 5h16v11H9l-5 4z"/>',
   demandes: '<path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h5"/>',
+  copilote: '<path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M17.8 6.2 19 5M3 21l9-9M12.2 6.2 11 5"/>',
   equipe: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.4 0 4 1.5 4.6 4"/>',
 };
 ICON.settings = `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>`;
@@ -137,6 +138,7 @@ async function boot() {
 
 async function start() {
   sites = await api.sites();
+  try { copiOn = await api.copiloteOn(); } catch { copiOn = false; }
   if (isMgr()) [people, directory] = await Promise.all([api.people(null), api.directory()]);
   api.onNotify(async () => { await refreshBadges(); toast("Nouveau message"); if (view === "messages") render(); });
   renderShell();
@@ -186,9 +188,11 @@ async function kickCheck() {
 }
 
 function tabsFor() {
-  return isMgr()
+  const t = isMgr()
     ? [["accueil", "Accueil"], ["planning", "Planning"], ["heures", "Heures"], ["messages", "Messages"], ["demandes", "Demandes"], ["equipe", "Équipe"]]
     : [["accueil", "Accueil"], ["heures", "Heures"], ["planning", "Planning"], ["messages", "Messages"], ["demandes", "Demandes"]];
+  // Copilote autonome : seulement les comptes autorisés par le serveur (copilote_config.roles).
+  return copiOn ? [...t, ["copilote", "Copilote"]] : t;
 }
 
 function renderShell() {
@@ -476,8 +480,8 @@ function pushCard() {
 
 /* ---------------- Tutoriel de prise en main ---------------- */
 // S'ouvre tout seul une seule fois par compte (première connexion), puis seulement via Paramètres → Tutoriel.
-function openTuto(first = false) {
-  const cards = tutoCards(me.role);
+function openTuto(first = false, opts = {}) {
+  const cards = opts.cards || tutoCards(me.role);
   let i = 0;
   const box = document.createElement("div");
   box.className = "tuto"; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-label", "Tutoriel");
@@ -485,6 +489,7 @@ function openTuto(first = false) {
   const done = async () => {
     box.remove(); document.removeEventListener("keydown", keys);
     if (first) { try { await api.markTutoSeen(); } catch {} }
+    opts.onClose?.();
   };
   const keys = (e) => { if (e.key === "Escape") done(); if (e.key === "ArrowRight" && i < cards.length - 1) { i++; draw(); } if (e.key === "ArrowLeft" && i > 0) { i--; draw(); } };
   document.addEventListener("keydown", keys);
@@ -492,17 +497,20 @@ function openTuto(first = false) {
     const c = cards[i], last = i === cards.length - 1;
     box.innerHTML = `<div class="tuto-card">
       <div class="tuto-top"><span class="mute">${i + 1} / ${cards.length}</span><button class="tuto-skip" data-skip>Ignorer</button></div>
-      <div class="tuto-pic">${c.logo ? `<img src="icons/logo.png" alt="" class="tuto-logo">` : `<img src="${c.img}" alt="">`}</div>
+      <div class="tuto-pic${c.emoji ? " emoji" : ""}">${c.emoji ? `<span aria-hidden="true">${c.emoji}</span>` : c.logo ? `<img src="icons/logo.png" alt="" class="tuto-logo">` : `<img src="${c.img}" alt="">`}</div>
       <h2>${esc(c.title)}</h2><p>${c.text}</p>
       ${c.notif && !api.demo && !pushOn ? `<button class="btn mint" data-tnotif>Activer les notifications</button>` : ""}
       <div class="tuto-dots" aria-hidden="true">${cards.map((_, k) => `<span class="${k === i ? "on" : ""}"></span>`).join("")}</div>
-      <div class="tuto-nav">${i ? `<button class="btn ghost" data-prev>Précédent</button>` : "<span></span>"}
-        <button class="btn" data-next>${last ? "C'est parti !" : "Suivant"}</button></div></div>`;
+      ${last && opts.finale ? `<div class="tuto-final"><button class="btn mint" data-fin="ok">${esc(opts.finale[0])}</button><button class="btn ghost" data-fin="again">${esc(opts.finale[1])}</button></div>
+        ${i ? `<div class="tuto-nav"><button class="btn ghost" data-prev>Précédent</button><span></span></div>` : ""}`
+      : `<div class="tuto-nav">${i ? `<button class="btn ghost" data-prev>Précédent</button>` : "<span></span>"}
+        <button class="btn" data-next>${last ? "C'est parti !" : "Suivant"}</button></div>`}</div>`;
     box.querySelector("[data-skip]").onclick = done;
     box.querySelector("[data-prev]")?.addEventListener("click", () => { i--; draw(); });
-    box.querySelector("[data-next]").onclick = () => { if (last) done(); else { i++; draw(); } };
+    box.querySelector("[data-next]")?.addEventListener("click", () => { if (last) done(); else { i++; draw(); } });
+    box.querySelectorAll("[data-fin]").forEach((b) => b.addEventListener("click", async () => { if (b.dataset.fin === "ok") { try { await opts.onNever?.(); } catch {} } done(); }));
     box.querySelector("[data-tnotif]")?.addEventListener("click", async () => { await enablePush(); draw(); });
-    box.querySelector("[data-next]").focus({ preventScroll: true });
+    (box.querySelector("[data-next]") || box.querySelector("[data-fin]")).focus({ preventScroll: true });
   };
   // Balayer l'écran pour changer de carte
   let x0 = null;
@@ -1645,12 +1653,78 @@ function addPersonSheet() {
   });
 }
 
-const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures: viewHeures, planning: viewPlanning, messages: viewMessages, demandes: viewDemandes, equipe: viewEquipe };
+/* ---------------- Copilote autonome ----------------
+   Demandes d'amélioration de l'appli, traitées automatiquement par Claude (relevées toutes les 15 à 30 min).
+   Phase de test : onglet visible seulement pour les rôles de copilote_config.roles (aujourd'hui : l'administrateur). */
+const COPI_NAT = { modification: "Demander une modification", fonctionnalite: "Demander une nouvelle fonctionnalité", erreur: "Signaler une erreur à corriger", aide: "Demander de l'aide à propos de l'appli" };
+const COPI_ST = { en_attente: ["En attente", "wait"], en_cours: ["Modification en cours", "info"], traitee: ["Traitée", "ok"], envoyee_rahim: ["Envoyée à Rahim", "info"] };
+let copiShots = [], copiTutoThisVisit = false;
+function copiloteTuto(auto) {
+  openTuto(false, { cards: COPILOTE_CARDS, finale: ["Ok j'ai compris, ne me le montre plus", "Affiche-le moi la prochaine fois !"],
+    onNever: () => api.markCopiloteTuto(), onClose: () => { if (auto) copiTutoThisVisit = true; } });
+}
+// Capture d'écran → image JPEG allégée (1600 px max) pour l'envoi.
+function shrinkImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      let q = 0.8, d = c.toDataURL("image/jpeg", q);
+      while (d.length > 1400000 && q > 0.3) { q -= 0.15; d = c.toDataURL("image/jpeg", q); }
+      d.length > 1400000 ? reject(new Error("Image trop lourde")) : resolve(d);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Image illisible")); };
+    img.src = url;
+  });
+}
+async function viewCopilote(main) {
+  if (!copiOn) { location.hash = "#accueil"; return; }
+  if (!copiTutoThisVisit && !(await api.copiloteTutoSeen())) { copiTutoThisVisit = true; copiloteTuto(true); }
+  const list = await api.copiloteList();
+  const draw = () => {
+    const shots = main.querySelector("#cshots");
+    if (shots) shots.innerHTML = copiShots.map((d, k) => `<figure class="cshot"><img src="${d}" alt="Capture ${k + 1}"><button type="button" class="btn danger small" data-act="rmshot" data-k="${k}">Retirer</button></figure>`).join("")
+      + (copiShots.length < 3 ? `<label class="btn ghost small cadd">+ Ajouter une capture<input type="file" accept="image/*" id="cfile" hidden></label>` : "");
+  };
+  main.innerHTML = `<div class="row between"><h1>Copilote autonome</h1><button class="btn ghost small" data-act="help">Comment ça marche ?</button></div>
+    <p class="mute">Une demande claire = un résultat rapide. Les demandes sont relevées toutes les 15 à 30 minutes environ ; tu reçois une notification à chaque étape.</p>
+    <form id="cf" class="list card">
+      <label class="f">Nature de la demande<select name="nature" required><option value="">Choisis…</option>${Object.entries(COPI_NAT).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></label>
+      <label class="f">Titre de la demande<input name="titre" required minlength="3" maxlength="120" placeholder="Ex. : Ajouter une colonne Desserts dans Heures"></label>
+      <label class="f">Explique en détail<textarea name="corps" required minlength="10" maxlength="4000" rows="7" placeholder="Où (quel onglet, quel bouton) ? Que se passe-t-il aujourd'hui ? Que voudrais-tu à la place ?"></textarea></label>
+      <div class="f"><span class="flab">Captures d'écran (facultatif, 3 maximum)</span><div id="cshots" class="cshots"></div></div>
+      <button class="btn abra">✨ Abracadabra</button>
+    </form>
+    <section class="list"><h2>Mes demandes envoyées</h2>${list.map((r) => `<article class="item"><div class="row between"><h3>${esc(r.titre)}</h3>${tag(COPI_ST[r.statut] || [r.statut, "info"])}</div>
+      <p class="meta">${esc(COPI_NAT[r.nature] || "")} · ${esc(ago(r.created_at))}${r.nb_captures ? ` · 📎 ${r.nb_captures} capture${r.nb_captures > 1 ? "s" : ""}` : ""}</p>
+      <p class="pre">${esc(r.corps)}</p>${r.reponse ? `<p class="pre"><b>Réponse du Copilote :</b> ${esc(r.reponse)}</p>` : ""}</article>`).join("") || `<div class="empty">Aucune demande pour l'instant.</div>`}</section>`;
+  draw();
+  main.onchange = async (e) => {
+    if (e.target.id !== "cfile" || !e.target.files?.[0]) return;
+    try { copiShots.push(await shrinkImage(e.target.files[0])); } catch (err) { toast(err.message); }
+    draw();
+  };
+  main.querySelector("#cf").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = formData(e.target);
+    await run(() => api.copiloteSend({ nature: f.nature, titre: f.titre.trim(), corps: f.corps.trim(), captures: copiShots }), "Demande envoyée ✨");
+    copiShots = []; typing = false; render();
+  };
+  actions(main, {
+    help: () => copiloteTuto(false),
+    rmshot: (b) => { copiShots.splice(+b.dataset.k, 1); draw(); },
+  });
+}
+
+const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures: viewHeures, planning: viewPlanning, messages: viewMessages, demandes: viewDemandes, equipe: viewEquipe };
 
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.7"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.8"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
