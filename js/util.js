@@ -5,6 +5,8 @@ export const parseYmd = (s) => { const [y, m, d] = s.split("-").map(Number); ret
 export const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 export const today = () => ymd(new Date());
 export const mondayOf = (d) => addDays(d, -((d.getDay() + 6) % 7));
+// Pointage arrondi à 5 minutes près (demande de Séphora via le Copilote #6) : 20:01-20:02 → 20:00, 20:03-20:04 → 20:05.
+export const nowHM5 = () => { const d = new Date(), t = Math.round((d.getHours() * 60 + d.getMinutes()) / 5) * 5 % 1440; return `${pad(Math.floor(t / 60))}:${pad(t % 60)}`; };
 export const nowHM = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 export const hm = (t) => (t ? String(t).slice(0, 5) : "");
 

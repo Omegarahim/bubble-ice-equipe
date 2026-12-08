@@ -1,4 +1,4 @@
-import { ymd, parseYmd, addDays, today, mondayOf, nowHM, hm, workedMinutes, pauseMinutes, presenceMinutes, coupureMinutes, services, shiftMinutes, dur, esc,
+import { ymd, parseYmd, addDays, today, mondayOf, nowHM, nowHM5, hm, workedMinutes, pauseMinutes, presenceMinutes, coupureMinutes, services, shiftMinutes, dur, esc,
   longDate, shortDate, numDate, ago } from "./util.js";
 import { DemoApi } from "./api-demo.js";
 import { createSupabaseApi } from "./api-supabase.js";
@@ -410,12 +410,12 @@ function punchActions(ts, d, site) {
   const base = () => ts || { user_id: me.id, site_id: site, work_date: d, arrivee: null, depart: null, pauses: [], coupures: [], aliments: [], plats: 0, boissons: 0, note: "" };
   const save = async (patch, msg) => { await run(() => api.saveTimesheet({ ...base(), ...patch }), msg); render(); };
   return {
-    in: () => save({ arrivee: nowHM() }, "Arrivée enregistrée"),
+    in: () => save({ arrivee: nowHM5() }, "Arrivée enregistrée"),
     pause: () => save({ pauses: [...(ts.pauses || []), { debut: nowHM(), fin: "" }] }, "Bonne pause"),
     pauseEnd: () => save({ pauses: ts.pauses.map((p) => (p.fin ? p : { ...p, fin: nowHM() })) }, "Pause terminée"),
-    out: () => save({ depart: nowHM() }, "Départ enregistré"),
+    out: () => save({ depart: nowHM5() }, "Départ enregistré"),
     // Deuxième service le même jour : le trou entre les deux devient une coupure (ni travail, ni pause).
-    again: () => save({ coupures: [...(ts.coupures || []), { debut: hm(ts.depart), fin: nowHM() }], depart: null }, "Nouveau service commencé"),
+    again: () => save({ coupures: [...(ts.coupures || []), { debut: hm(ts.depart), fin: nowHM5() }], depart: null }, "Nouveau service commencé"),
   };
 }
 /* ---------------- Notifications push ---------------- */
@@ -1766,7 +1766,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.17"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.18"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
