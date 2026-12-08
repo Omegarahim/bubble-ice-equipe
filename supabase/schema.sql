@@ -849,3 +849,67 @@ grant execute on function public.surprise_vue() to authenticated;
 
 -- v2026-12-07.16 : suppression d'une feuille d'heures par un patron ou l'administrateur (migration ts_remove_patron) :
 -- policy ts_remove on timesheets for delete using (my_role() in ('patron','admin')).
+
+-- Actualités (v2026-12-08.4, demande Rahim) : publiées par les patrons et l'admin, affichées sur fond jaune
+-- à l'Accueil des employés et responsables (toutes boutiques ou une seule) jusqu'à leur date de fin.
+create table if not exists public.news (
+  id uuid primary key default gen_random_uuid(),
+  author_id uuid references public.profiles(id) on delete set null,
+  author_nom text not null default '',
+  titre text not null check (length(titre) between 1 and 120),
+  corps text not null default '' check (length(corps) <= 2000),
+  site_id text references public.sites(id),         -- null = toutes les boutiques
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists news_expires on public.news (expires_at);
+alter table public.news enable row level security;
+
+-- Patrons et admin : tout voir et tout gérer. Les autres : seulement les actualités en cours de leur boutique.
+create policy news_read on public.news for select to authenticated using (
+  public.my_role() in ('patron','admin')
+  or (expires_at > now() and (site_id is null or site_id = public.my_site())));
+create policy news_insert on public.news for insert to authenticated with check (
+  public.my_role() in ('patron','admin') and author_id = auth.uid());
+create policy news_update on public.news for update to authenticated
+  using (public.my_role() in ('patron','admin')) with check (public.my_role() in ('patron','admin'));
+create policy news_remove on public.news for delete to authenticated using (public.my_role() in ('patron','admin'));
+grant select, insert, update, delete on public.news to authenticated;
+
+-- L'auteur est toujours la personne connectée (nom repris de son profil).
+create or replace function public.news_author() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    new.author_id := auth.uid();
+    new.author_nom := coalesce((select prenom from profiles where id = auth.uid()), '');
+    new.created_at := now();
+  else
+    new.author_id := old.author_id; new.author_nom := old.author_nom; new.created_at := old.created_at;
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+revoke execute on function public.news_author() from public, anon, authenticated;
+create trigger news_author before insert or update on public.news for each row execute function public.news_author();
+
+-- Notification « Nouvelle actualité » aux employés et responsables concernés (pas aux patrons ni à l'admin).
+create or replace function public.push_on_news() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare u jsonb;
+begin
+  select jsonb_agg(p.id) into u from profiles p
+  where p.actif and p.role in ('employe','responsable') and p.id <> coalesce(new.author_id, '00000000-0000-0000-0000-000000000000'::uuid)
+    and (new.site_id is null or p.site_id = new.site_id);
+  if u is not null then
+    perform push_hook(jsonb_build_object('type', 'notes', 'items', jsonb_build_array(jsonb_build_object(
+      'users', u, 'title', 'Nouvelle actualité',
+      'body', 'Nouvelle actualité envoyée par ' || coalesce(nullif(new.author_nom, ''), 'un patron') || ' sur votre page d''accueil',
+      'url', '#accueil', 'tag', 'news-' || new.id))));
+  end if;
+  return null;
+end $$;
+revoke execute on function public.push_on_news() from public, anon, authenticated;
+create trigger push_news_ins after insert on public.news for each row execute function public.push_on_news();
+alter publication supabase_realtime add table public.news;

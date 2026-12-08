@@ -225,3 +225,10 @@ details.fold>summary::-webkit-details-marker{display:none}
 details.fold>summary h2{margin:0}
 details.fold>summary .chev{font-size:20px;transition:transform .2s;color:var(--mute)}
 details.fold:not([open])>summary .chev{transform:rotate(-90deg)}
+
+/* Actualités : fond jaune façon « news » */
+.card.news,.item.news{background:light-dark(#fff4b8,#4a3f0a);border:1px solid light-dark(#f2d24b,#7a6a1c);color:light-dark(#3d3200,#fff3b0)}
+.card.news h2{margin:.1rem 0 .3rem}
+.news-k{font-size:.8rem;font-weight:700;text-transform:uppercase;letter-spacing:.03em;opacity:.8;margin:0}
+.btn.news-btn{background:#ffd43b;color:#3d3200;justify-self:start}
+.item.news .meta{color:inherit;opacity:.75}

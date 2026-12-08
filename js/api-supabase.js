@@ -62,6 +62,15 @@ class SupabaseApi {
   onNotify(cb) { this.listeners.push(cb); }
 
   async sites() { return ok(await this.sb.from("sites").select("*").order("nom")); }
+  // Actualités : la base ne renvoie aux employés que celles en cours de leur boutique (RLS news_read).
+  async news() { return ok(await this.sb.from("news").select("*").gt("expires_at", new Date().toISOString()).order("created_at", { ascending: false })); }
+  async saveNews(row) {
+    const { id, titre, corps, site_id, expires_at } = row;
+    const r = id ? await this.sb.from("news").update({ titre, corps, site_id, expires_at }).eq("id", id).select("id")
+      : await this.sb.from("news").insert({ titre, corps, site_id, expires_at, author_id: this.me.id }).select("id");
+    ok(r); if (!r.data?.length) throw new Error("Enregistrement refusé");
+  }
+  async removeNews(id) { const r = await this.sb.from("news").delete().eq("id", id).select("id"); ok(r); if (!r.data?.length) throw new Error("Suppression refusée"); }
   async updateSite(id, patch) { ok(await this.sb.from("sites").update(patch).eq("id", id)); }
   async people(site) {
     let q = this.sb.from("profiles").select("*").order("prenom");

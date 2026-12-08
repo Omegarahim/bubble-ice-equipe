@@ -358,7 +358,7 @@ function punchSite(todays) {
 async function viewAccueil(main) {
   if (isMgr()) return accueilManager(main);
   const d = today();
-  const [shifts, inbox] = await Promise.all([api.myShifts(d, ymd(addDays(new Date(), 14))), api.inbox()]);
+  const [shifts, inbox, news] = await Promise.all([api.myShifts(d, ymd(addDays(new Date(), 14))), api.inbox(), api.news().catch(() => [])]);
   shifts.sort((a, b) => (a.work_date + a.debut).localeCompare(b.work_date + b.debut));
   const todays = shifts.filter((s) => s.work_date === d);
   const next = shifts.find((s) => s.work_date > d);
@@ -372,6 +372,7 @@ async function viewAccueil(main) {
             : `<p>Pas de service prévu aujourd'hui.</p>`}
       ${next ? `<p class="mute">Prochain service : ${esc(shortDate(next.work_date))}, ${hm(next.debut)} → ${hm(next.fin)}</p>` : ""}
     </section>
+    ${newsCards(news)}
     ${punchCard(ts, ps)}
     <section class="grid2">
       <button class="btn mint" data-act="rq">Faire une demande</button>
@@ -570,11 +571,63 @@ function foldBlock(key, title, defOpen, inner) {
 function bindFolds(root) {
   root.querySelectorAll("details[data-fold]").forEach((d) => d.addEventListener("toggle", () => { try { localStorage.setItem("bubble-fold-" + d.dataset.fold, d.open ? "1" : "0"); } catch {} }));
 }
+/* ---------------- Actualités (publiées par les patrons et l'administrateur) ---------------- */
+const NEWS_DUR = [[1, "1 jour"], [3, "3 jours"], [7, "1 semaine"], [30, "1 mois"]];
+const newsEnd = (iso) => new Date(iso).toLocaleString("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const newsFor = (n) => (n.site_id ? "Équipe de " + siteName(n.site_id) : "Tous les employés");
+// Ce que voient les employés et responsables : les actualités en cours de leur boutique, sur fond jaune.
+function newsCards(list) {
+  return list.map((n) => `<section class="card news"><p class="news-k">📰 Actualité · de ${esc(n.author_nom || "la direction")}</p>
+    <h2>${esc(n.titre)}</h2>${n.corps ? `<p class="pre">${esc(n.corps)}</p>` : ""}</section>`).join("");
+}
+// Patrons et administrateur : bouton jaune + actualités en cours, modifiables et supprimables.
+function newsBoss(list) {
+  if (!isBoss()) return "";
+  return `<button class="btn news-btn" data-act="newsadd">📰 Nouvelle actualité</button>
+    ${list.length ? foldBlock("news", `Actualités en cours · ${list.length}`, true, `<section class="list">${list.map((n) => `<article class="item news">
+      <div class="row between"><h3>${esc(n.titre)}</h3><span class="tag info">${esc(newsFor(n))}</span></div>
+      ${n.corps ? `<p class="pre">${esc(n.corps)}</p>` : ""}
+      <p class="meta">De ${esc(n.author_nom || "?")} · visible jusqu'au ${esc(newsEnd(n.expires_at))}</p>
+      <div class="row"><button class="btn small ghost" data-act="newsedit" data-id="${n.id}">Modifier / prolonger</button>
+      <button class="btn small ghost" data-act="newsdel" data-id="${n.id}">Supprimer</button></div></article>`).join("")}</section>`) : ""}`;
+}
+function newsSheet(n) {
+  if (!isBoss()) return;
+  const durs = NEWS_DUR.map(([d, l]) => `<option value="${d}">${n ? "Encore " + l + " à partir de maintenant" : l}</option>`).join("");
+  openSheet(`<div class="row between"><h2>${n ? "Modifier l'actualité" : "Nouvelle actualité"}</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <form id="nf" class="list">
+      <label class="f">Titre<input name="titre" required maxlength="120" value="${esc(n?.titre || "")}" placeholder="ex. Nouvelle saveur cette semaine"></label>
+      <label class="f">Message<textarea name="corps" maxlength="2000" placeholder="Le texte de l'actualité">${esc(n?.corps || "")}</textarea></label>
+      <label class="f">Reste affichée<select name="duree">${n ? `<option value="keep">Jusqu'au ${esc(newsEnd(n.expires_at))} (inchangé)</option>` : ""}${durs}</select></label>
+      <label class="f">Pour<select name="site_id"><option value="">Tous les employés (3 boutiques)</option>
+        ${sites.map((x) => `<option value="${x.id}" ${n?.site_id === x.id ? "selected" : ""}>Seulement l'équipe de ${esc(siteName(x.id))}</option>`).join("")}</select></label>
+      <button class="btn">${n ? "Enregistrer" : "Publier l'actualité"}</button>
+      ${n ? "" : `<p class="mute">Les employés concernés recevront une notification « Nouvelle actualité ».</p>`}</form>`, (p) => {
+    const f = p.querySelector("#nf");
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const d = f.duree.value;
+      const expires_at = d === "keep" ? n.expires_at : new Date(Date.now() + Number(d) * 86400000).toISOString();
+      await run(() => api.saveNews({ id: n?.id, titre: f.titre.value.trim(), corps: f.corps.value.trim(), site_id: f.site_id.value || null, expires_at }),
+        n ? "Actualité modifiée" : "Actualité publiée");
+      closeSheet(); render();
+    };
+  });
+}
+function newsActions(list) {
+  if (!isBoss()) return {};
+  return {
+    newsadd: () => newsSheet(null),
+    newsedit: (b) => newsSheet(list.find((x) => x.id === b.dataset.id)),
+    newsdel: (b) => askSure("Supprimer cette actualité ?", "Elle disparaîtra tout de suite de la page d'accueil des employés.", "Oui, supprimer",
+      async () => { await run(() => api.removeNews(b.dataset.id), "Actualité supprimée"); render(); }),
+  };
+}
 async function accueilManager(main) {
   const site = curSite(), d = today();
   const y = ymd(addDays(new Date(), -1));
-  const [sh, ts, ab, rq, mySh, tsOld, sw, shY] = await Promise.all([api.shifts(site, d, d), api.timesheets(site, d), api.absences(), api.requests(), api.myShifts(d, d),
-    api.timesheets(site, ymd(addDays(new Date(), -31)), d), api.swaps().catch(() => []), isBoss() ? api.shifts(site, y, y) : []]);
+  const [sh, ts, ab, rq, mySh, tsOld, sw, shY, news] = await Promise.all([api.shifts(site, d, d), api.timesheets(site, d), api.absences(), api.requests(), api.myShifts(d, d),
+    api.timesheets(site, ymd(addDays(new Date(), -31)), d), api.swaps().catch(() => []), isBoss() ? api.shifts(site, y, y) : [], api.news().catch(() => [])]);
   const inScope = (x) => !site || x.site_id === site;
   const abP = ab.filter((a) => a.statut === "en_attente" && inScope(a) && a.user_id !== me.id);
   const rqP = rq.filter((r) => r.statut !== "traitee" && inScope(r) && r.user_id !== me.id);
@@ -592,6 +645,7 @@ async function accueilManager(main) {
       <h1>Bonjour ${esc(me.prenom)}</h1>
       ${isAdmin() ? `<p class="mute">Compte administrateur : tu vois tout ; tes messages ne partent qu'aux patrons.</p>` : `<div class="row"><button class="btn" data-act="general">Message à toute l'équipe</button><button class="btn" data-act="replace">Trouver un remplaçant</button></div>`}
     </section>
+    ${isBoss() ? newsBoss(news) : newsCards(news)}
     ${isBoss() ? `<a class="btn" href="#stats" style="justify-self:start">📊 Statistiques par site</a>` + ficheSearch() : ""}
     ${pushCard()}
     ${foldBlock("stats", `En service aujourd'hui · ${new Set(sh.map((s) => s.user_id)).size}`, true, `<section class="stats">
@@ -621,7 +675,7 @@ async function accueilManager(main) {
   if (isBoss()) bindFicheSearch(main);
   bindFolds(main);
   actions(main, { tojour: () => { state.tsMode = "jour"; const old = tsP.map((t) => t.work_date).sort()[0]; if (old) state.tsDate = old; },
-    general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, notif: enablePush, ...(showPunch ? punchActions(myTs, d, ps) : {}) });
+    general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, notif: enablePush, ...(showPunch ? punchActions(myTs, d, ps) : {}), ...newsActions(news) });
 }
 
 /* ---------------- Fiche analytique (patrons et administrateur seulement) ---------------- */
@@ -1562,7 +1616,7 @@ const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.3"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.4"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
