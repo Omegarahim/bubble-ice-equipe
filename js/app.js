@@ -897,9 +897,11 @@ function bindTsForm(root, base, after) {
   if (!f) return;
   const total = () => { f.querySelector("#total").innerHTML = totalsLine(readTsForm(f)); };
   f.addEventListener("input", total);
+  // Arrivée et départ toujours arrondis à 5 minutes près (demande de Rahim) ; le serveur arrondit aussi.
+  for (const n of ["arrivee", "depart"]) f.elements[n]?.addEventListener("change", (e) => { const v = e.target.value; if (/^\d\d:\d\d/.test(v)) { const m = Math.round((+v.slice(0, 2) * 60 + +v.slice(3, 5)) / 5) * 5 % 1440; e.target.value = `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; total(); } });
   f.addEventListener("click", (e) => {
     const t = e.target;
-    if (t.dataset.now) { f.elements[t.dataset.now].value = nowHM(); total(); }
+    if (t.dataset.now) { f.elements[t.dataset.now].value = nowHM5(); total(); }
     else if (t.dataset.step) { const i = f.elements[t.dataset.step]; i.value = Math.max(0, (parseInt(i.value, 10) || 0) + +t.dataset.n); }
     else if (t.hasAttribute("data-addpause")) { f.querySelector("#pauses").insertAdjacentHTML("beforeend", pauseRow({ debut: nowHM(), fin: "" })); total(); }
     else if (t.hasAttribute("data-addcoupure")) { f.querySelector("#coupures").insertAdjacentHTML("beforeend", pauseRow({ debut: "", fin: "" }, 0, "", "coupure")); total(); }
@@ -1766,7 +1768,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.18"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.19"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
