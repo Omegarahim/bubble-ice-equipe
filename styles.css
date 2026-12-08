@@ -219,3 +219,9 @@ tr.tot td{border-top:2px solid var(--line)}
 .psel .popt:hover,.psel .popt.on{background:var(--soft)}
 .psel .pnone{padding:12px 10px;color:var(--mute)}
 .linkbtn{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+details.fold{display:grid;gap:12px}
+details.fold>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;padding:6px 2px;border-bottom:1.5px solid var(--line)}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary h2{margin:0}
+details.fold>summary .chev{font-size:20px;transition:transform .2s;color:var(--mute)}
+details.fold:not([open])>summary .chev{transform:rotate(-90deg)}

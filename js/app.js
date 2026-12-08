@@ -561,10 +561,20 @@ function installHint() {
 }
 function hideInstall() { try { localStorage.setItem("bubble-hide-install", "1"); } catch {} render(); }
 
+// Blocs repliables de l'Accueil (patrons et administrateur) ; l'état ouvert / fermé est gardé sur le téléphone.
+function foldBlock(key, title, defOpen, inner) {
+  if (!isBoss()) return inner;
+  let open = defOpen; try { const v = localStorage.getItem("bubble-fold-" + key); if (v) open = v === "1"; } catch {}
+  return `<details class="fold" data-fold="${key}" ${open ? "open" : ""}><summary><h2>${title}</h2><span class="chev" aria-hidden="true">▾</span></summary>${inner}</details>`;
+}
+function bindFolds(root) {
+  root.querySelectorAll("details[data-fold]").forEach((d) => d.addEventListener("toggle", () => { try { localStorage.setItem("bubble-fold-" + d.dataset.fold, d.open ? "1" : "0"); } catch {} }));
+}
 async function accueilManager(main) {
   const site = curSite(), d = today();
-  const [sh, ts, ab, rq, mySh, tsOld, sw] = await Promise.all([api.shifts(site, d, d), api.timesheets(site, d), api.absences(), api.requests(), api.myShifts(d, d),
-    api.timesheets(site, ymd(addDays(new Date(), -31)), d), api.swaps().catch(() => [])]);
+  const y = ymd(addDays(new Date(), -1));
+  const [sh, ts, ab, rq, mySh, tsOld, sw, shY] = await Promise.all([api.shifts(site, d, d), api.timesheets(site, d), api.absences(), api.requests(), api.myShifts(d, d),
+    api.timesheets(site, ymd(addDays(new Date(), -31)), d), api.swaps().catch(() => []), isBoss() ? api.shifts(site, y, y) : []]);
   const inScope = (x) => !site || x.site_id === site;
   const abP = ab.filter((a) => a.statut === "en_attente" && inScope(a) && a.user_id !== me.id);
   const rqP = rq.filter((r) => r.statut !== "traitee" && inScope(r) && r.user_id !== me.id);
@@ -584,24 +594,32 @@ async function accueilManager(main) {
     </section>
     ${isBoss() ? `<a class="btn" href="#stats" style="justify-self:start">📊 Statistiques par site</a>` + ficheSearch() : ""}
     ${pushCard()}
-    <section class="stats">
+    ${foldBlock("stats", `En service aujourd'hui · ${new Set(sh.map((s) => s.user_id)).size}`, true, `<section class="stats">
       <div class="stat"><b>${new Set(sh.map((s) => s.user_id)).size}</b><span>en service aujourd'hui</span></div>
       <a class="stat" href="#demandes"><b>${abP.length}</b><span>absences à valider</span></a>
       <a class="stat" href="#demandes"><b>${rqP.length}</b><span>demandes ouvertes</span></a>
       <div class="stat"><b>${offToday.length}</b><span>absent·e·s aujourd'hui</span></div>
       <a class="stat" href="#heures" data-act="tojour"><b>${tsP.length}</b><span>feuilles d'heures à valider</span></a>
       <a class="stat" href="#planning"><b>${swP.length}</b><span>échanges de créneaux à valider</span></a>
-    </section>
-    <section class="list"><h2>Aujourd'hui</h2>
+    </section>`)}
+    ${foldBlock("today", `Aujourd'hui`, true, `<section class="list">${isBoss() ? "" : "<h2>Aujourd'hui</h2>"}
       ${sh.map((s) => { const t = tsOf(s);
         const st = t?.depart ? tag(["Parti·e " + hm(t.depart), "ok"]) : t?.arrivee ? tag(["Arrivé·e " + hm(t.arrivee), "info"]) : tag(["Pas encore pointé", "wait"]);
         return `<div class="shift"><span><b>${hm(s.debut)}–${hm(s.fin)}</b> ${esc(pname(s.user_id))}${site ? "" : ` · <span class="mute">${esc(siteName(s.site_id))}</span>`}</span>${st}</div>`; }).join("")
         || `<div class="empty">Personne au planning aujourd'hui.</div>`}
       ${offToday.map((a) => `<div class="shift"><span>${esc(pname(a.user_id))}</span>${tag([ABT[a.type], "no"])}</div>`).join("")}
-    </section>
+    </section>`)}
+    ${isBoss() ? foldBlock("hier", `Hier · ${esc(shortDate(y))}`, false, `<section class="list">
+      ${shY.sort((a, b) => a.debut.localeCompare(b.debut)).map((s) => { const t = tsOld.find((x) => x.user_id === s.user_id && x.site_id === s.site_id && x.work_date === y);
+        const st = t?.depart ? tag([`${hm(t.arrivee) || "?"} → ${hm(t.depart)}`, "ok"]) : t?.arrivee ? tag([`Arrivé·e ${hm(t.arrivee)} · départ non pointé`, "wait"]) : tag(["Pas pointé", "no"]);
+        return `<div class="shift"><span><b>${hm(s.debut)}–${hm(s.fin)}</b> ${esc(pname(s.user_id))}${site ? "" : ` · <span class="mute">${esc(siteName(s.site_id))}</span>`}</span>${st}</div>`; }).join("")
+        || `<div class="empty">Personne au planning hier.</div>`}
+      ${ab.filter((a) => ["acceptee", "signalee"].includes(a.statut) && inScope(a) && y >= a.date_debut && y <= a.date_fin).map((a) => `<div class="shift"><span>${esc(pname(a.user_id))}</span>${tag([ABT[a.type], "no"])}</div>`).join("")}
+    </section>`) : ""}
     ${showPunch ? punchCard(myTs, ps) : ""}
     ${installHint()}`;
   if (isBoss()) bindFicheSearch(main);
+  bindFolds(main);
   actions(main, { tojour: () => { state.tsMode = "jour"; const old = tsP.map((t) => t.work_date).sort()[0]; if (old) state.tsDate = old; },
     general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, notif: enablePush, ...(showPunch ? punchActions(myTs, d, ps) : {}) });
 }
@@ -1542,7 +1560,7 @@ const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.1"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.2"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
