@@ -1265,7 +1265,9 @@ function shiftSheet(uid, d, sid, list, editId = null) {
 
 /* ---------------- Messages ---------------- */
 function msgItem(m) {
-  const kind = { general: "À toute l'équipe", individuel: "Pour toi", dispo: "Remplacement", systeme: "Info" }[m.kind];
+  // Les messages de l'Administrateur (mises à jour…) ne partent qu'aux patrons : on l'affiche clairement.
+  const kind = m.kind === "general" && /Administrateur/.test(m.sender_nom || "") ? "Aux patrons"
+    : { general: "À toute l'équipe", individuel: "Pour toi", dispo: "Remplacement", systeme: "Info" }[m.kind];
   const dispo = m.kind === "dispo"
     ? (m.reponse ? `<p>Ta réponse : ${tag(m.reponse === "oui" ? ["Disponible", "ok"] : ["Pas disponible", "no"])}</p>`
       : `<div class="row"><button class="btn small" data-act="dispo" data-id="${m.id}" data-r="oui">Oui, je suis dispo</button><button class="btn ghost small" data-act="dispo" data-id="${m.id}" data-r="non">Non</button></div>`) : "";
@@ -1560,7 +1562,7 @@ const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.2"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.3"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
