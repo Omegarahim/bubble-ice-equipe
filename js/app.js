@@ -660,7 +660,7 @@ async function accueilManager(main) {
       ${isAdmin() ? `<p class="mute">Compte administrateur : tu vois tout ; tes messages ne partent qu'aux patrons.</p>` : `<div class="row"><button class="btn" data-act="general">Message à toute l'équipe</button><button class="btn" data-act="replace">Trouver un remplaçant</button></div>`}
     </section>
     ${isBoss() ? newsBoss(news) : newsCards(news)}
-    ${copiOn ? `<a class="btn abra" href="#copilote" style="justify-self:start;font-size:inherit;padding:12px 20px">✨ Copilote autonome</a>` : ""}
+    ${copiOn ? `<a class="btn abra" href="#copilote" style="justify-self:start;font-size:inherit;padding:12px 20px">✨ Copilote autonome ✨</a>` : ""}
     ${isBoss() ? `<a class="btn" href="#stats" style="justify-self:start">📊 Statistiques par site</a>` + ficheSearch() : ""}
     ${pushCard()}
     ${foldBlock("stats", `En service aujourd'hui · ${new Set(sh.map((s) => s.user_id)).size}`, true, `<section class="stats">
@@ -1731,7 +1731,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.12"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.13"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
