@@ -1661,7 +1661,7 @@ function addPersonSheet() {
 }
 
 /* ---------------- Copilote autonome ----------------
-   Demandes d'amélioration de l'appli, traitées automatiquement par Claude (relevées toutes les 15 à 30 min).
+   Demandes d'amélioration de l'appli, traitées automatiquement par Claude (réveil immédiat à l'envoi, relevé de secours toutes les 15 min).
    Phase de test : onglet visible seulement pour les rôles de copilote_config.roles (aujourd'hui : l'administrateur). */
 const COPI_NAT = { modification: "Demander une modification", fonctionnalite: "Demander une nouvelle fonctionnalité", erreur: "Signaler une erreur à corriger", aide: "Demander de l'aide à propos de l'appli" };
 const COPI_ST = { en_attente: ["En attente", "wait"], en_cours: ["Modification en cours", "info"], traitee: ["Traitée", "ok"], envoyee_rahim: ["Envoyée à Rahim", "info"] };
@@ -1697,7 +1697,7 @@ async function viewCopilote(main) {
       + (copiShots.length < 3 ? `<label class="btn ghost small cadd">+ Ajouter une capture<input type="file" accept="image/*" id="cfile" hidden></label>` : "");
   };
   main.innerHTML = `<div class="row between"><h1>Copilote autonome</h1><button class="btn ghost small" data-act="help">Comment ça marche ?</button></div>
-    <p class="mute">Une demande claire = un résultat rapide. Les demandes sont relevées toutes les 15 à 30 minutes environ ; tu reçois une notification à chaque étape.</p>
+    <p class="mute">Une demande claire = un résultat rapide. Ta demande part tout de suite et le travail démarre en général en quelques minutes ; tu reçois une notification à chaque étape.</p>
     <form id="cf" class="list card">
       <label class="f">Nature de la demande<select name="nature" required><option value="">Choisis…</option>${Object.entries(COPI_NAT).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></label>
       <label class="f">Titre de la demande<input name="titre" required minlength="3" maxlength="120" placeholder="Ex. : Ajouter une colonne Desserts dans Heures"></label>
@@ -1731,7 +1731,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.11"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.12"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
