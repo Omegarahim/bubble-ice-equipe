@@ -1703,7 +1703,7 @@ async function viewCopilote(main) {
       <label class="f">Titre de la demande<input name="titre" required minlength="3" maxlength="120" placeholder="Ex. : Ajouter une colonne Desserts dans Heures"></label>
       <label class="f">Explique en détail<textarea name="corps" required minlength="10" maxlength="4000" rows="7" placeholder="Où (quel onglet, quel bouton) ? Que se passe-t-il aujourd'hui ? Que voudrais-tu à la place ?"></textarea></label>
       <div class="f"><span class="flab">Captures d'écran (facultatif, 3 maximum)</span><div id="cshots" class="cshots"></div></div>
-      <button class="btn abra">✨ Abracadabra</button>
+      <button class="btn abra" style="justify-self:center">✨ Abracadabra ✨</button>
     </form>
     <section class="list"><h2>Mes demandes envoyées</h2>${list.map((r) => `<article class="item"><div class="row between"><h3>${esc(r.titre)}</h3>${tag(COPI_ST[r.statut] || [r.statut, "info"])}</div>
       <p class="meta">${esc(COPI_NAT[r.nature] || "")} · ${esc(ago(r.created_at))}${r.nb_captures ? ` · 📎 ${r.nb_captures} capture${r.nb_captures > 1 ? "s" : ""}` : ""}</p>
@@ -1731,7 +1731,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.10"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.11"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
