@@ -218,3 +218,4 @@ tr.tot td{border-top:2px solid var(--line)}
 .psel .popt{display:block;width:100%;text-align:left;background:none;border:0;border-radius:10px;padding:11px 10px;font:inherit;color:inherit;cursor:pointer}
 .psel .popt:hover,.psel .popt.on{background:var(--soft)}
 .psel .pnone{padding:12px 10px;color:var(--mute)}
+.linkbtn{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}

@@ -60,7 +60,7 @@ function bindPeopleSearch(root) {
     const { data } = JSON.parse(w.dataset.psel), q = w.querySelector(".pq"), hid = w.querySelector("input[type=hidden]"), box = w.querySelector(".plist");
     const all = data.flatMap(([, ps]) => ps);
     const labelOf = (v) => all.find((p) => p.v === v)?.t || "";
-    const pick = (v) => { hid.value = v; q.value = labelOf(v); box.hidden = true; hid.dispatchEvent(new Event("change", { bubbles: true })); };
+    const pick = (v) => { hid.value = v; q.value = labelOf(v); box.hidden = true; hid.dispatchEvent(new Event("change", { bubbles: true })); hid.dispatchEvent(new Event("pick")); };
     const show = (filter) => {
       const f = data.map(([l, ps]) => [l, ps.filter((p) => !filter || p.k.startsWith(filter))]).filter(([, ps]) => ps.length);
       const n = f.reduce((a, [, ps]) => a + ps.length, 0);
@@ -896,11 +896,16 @@ async function heuresEquipe(main, seg, nav) {
   };
   main.innerHTML = `${seg}<div class="row between"><h1>Feuille du ${esc(numDate(d))}</h1>
       <div class="row"><button class="btn ghost small" data-act="prev" aria-label="Jour précédent">←</button><input type="date" id="tsd" value="${d}" style="width:auto"><button class="btn ghost small" data-act="next" aria-label="Jour suivant">→</button></div></div>
+    ${isBoss() ? (() => { const ids = [...new Set(list.flatMap((sid) => sheetFor(sid).map((r) => r.id)))]; return ids.length
+      ? `<section class="card"><h2>Retrouver un employé ce jour-là</h2><div class="row" style="align-items:start">${peopleSelect({ id: "dayu", list: ids.map(person).filter(Boolean), first: site, selected: state.dayUser && ids.includes(state.dayUser) ? state.dayUser : "", style: "flex:1;min-width:0" })}
+        ${state.dayUser && ids.includes(state.dayUser) ? `<button class="btn ghost" data-act="dayall">Tout afficher</button>` : ""}</div></section>` : ""; })() : ""}
     <div class="row"><button class="btn" data-act="pdf">Exporter en PDF</button>${isBoss() ? `<button class="btn ghost" data-act="fillfor">+ Remplir pour un employé</button>` : ""}${ts.some((t) => !t.valide && t.depart) ? `<button class="btn mint" data-act="valall">Valider toutes les feuilles terminées</button>` : ""}</div>
-    ${list.map((sid) => { const rows = sheetFor(sid), tot = sumTs(rows.filter((r) => r.t).map((r) => r.t));
+    ${list.map((sid) => { const only = isBoss() && state.dayUser && list.some((x) => sheetFor(x).some((r) => r.id === state.dayUser)) ? state.dayUser : null;
+      const rows = only ? sheetFor(sid).filter((r) => r.id === only) : sheetFor(sid), tot = sumTs(rows.filter((r) => r.t).map((r) => r.t));
+      if (only && !rows.length) return "";
       return `<section class="list"><div class="row between"><h2>${esc(sites.find((s) => s.id === sid)?.nom || siteName(sid))}</h2><span class="mute">${rows.length} personne(s) · travail ${dur(tot.trav)}</span></div>
       ${rows.length ? `<table class="data stack"><thead><tr><th>Employé</th><th>Prévu</th><th>Arrivée</th><th>Départ</th><th class="num">Sur place</th><th class="num">Travail</th><th class="num">Pause</th><th>Repas consommé</th><th></th></tr></thead><tbody>
-      ${rows.map(({ id, t, all }) => `<tr><td><b>${esc(pname(id))}</b></td>
+      ${rows.map(({ id, t, all }) => `<tr><td>${isBoss() ? `<button class="linkbtn" data-act="pmenu" data-u="${id}"><b>${esc(pname(id))}</b> ▾</button>` : `<b>${esc(pname(id))}</b>`}</td>
         <td>${all.length ? all.map((x) => `${hm(x.debut)}–${hm(x.fin)}`).join("<br>") : "—"}</td>
         <td>${t ? services(t).map((x) => x[0]).join("<br>") || "—" : tag(["Non remplie", "wait"])}</td><td>${t ? services(t).map((x) => x[1] || "…").join("<br>") || "—" : ""}</td>
         <td class="num">${t ? dur(presenceMinutes(t)) : ""}</td><td class="num"><b>${t ? dur(workedMinutes(t)) : ""}</b></td><td class="num">${t ? dur(pauseMinutes(t.pauses)) : ""}</td>
@@ -910,6 +915,8 @@ async function heuresEquipe(main, seg, nav) {
           ${t && isBoss() ? `<button class="btn danger small" data-act="rmts" data-id="${t.id}" data-n="${esc(pname(id))}">Supprimer</button>` : ""}</div></td></tr>`).join("")}
       </tbody></table>` : `<div class="empty">Personne au planning et aucune feuille ce jour-là.</div>`}</section>`; }).join("")}`;
   main.querySelector("#tsd").onchange = (e) => { state.tsDate = e.target.value || today(); render(); };
+  const du = main.querySelector("#dayu");
+  if (du) { bindPeopleSearch(main); du.addEventListener("pick", () => { if (du.value && du.value !== state.dayUser) { state.dayUser = du.value; render(); } }); }
   const shift = (n) => { state.tsDate = ymd(addDays(parseYmd(d), n)); render(); };
   actions(main, {
     ...nav, prev: () => shift(-1), next: () => shift(1),
@@ -924,11 +931,26 @@ async function heuresEquipe(main, seg, nav) {
     })).filter((s) => s.rows.length), `heures-${d}.pdf`).catch(() => toast("Export PDF impossible")),
     edit: (b) => editTsSheet(b.dataset.u, b.dataset.s, d, ts.find((x) => x.user_id === b.dataset.u && x.site_id === b.dataset.s)),
     fillfor: () => fillForSheet(d),
+    dayall: () => { state.dayUser = null; render(); },
+    pmenu: (b) => personMenu(b.dataset.u, d),
     rmts: (b) => askSure("Supprimer cette feuille d'heures ?", `Êtes-vous sûr de vouloir confirmer la suppression de cette feuille d'heures (${b.dataset.n}, ${shortDate(d)}) ? Cette action est définitive.`, "Oui, supprimer",
       async () => { await run(() => api.removeTimesheet(b.dataset.id), "Feuille d'heures supprimée"); render(); }),
   });
 }
 
+// Patrons et administrateur : menu d'un employé depuis la feuille du jour.
+function personMenu(id, d) {
+  if (!isBoss()) return;
+  openSheet(`<div class="row between"><h2>${esc(pname(id))}</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <div class="list"><button class="btn" data-m="mois">Heures mensuelles</button><button class="btn ghost" data-m="profil">Profil</button></div>`, (panel) => {
+    panel.querySelector('[data-m="mois"]').onclick = () => {
+      const now = new Date(), cur = ymd(now).slice(0, 7), prev = ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7);
+      state.month = [cur, prev].includes(d.slice(0, 7)) ? d.slice(0, 7) : cur; state.monthEmp = id; state.tsMode = "mois"; closeSheet();
+      render().then(() => document.getElementById("empsheet")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    };
+    panel.querySelector('[data-m="profil"]').onclick = () => { closeSheet(); if (isBoss()) location.hash = "#fiche/" + id; };
+  });
+}
 function editTsSheet(id, sid, d, t) {
   const p = person(id);
   openSheet(`<div class="row between"><h2>${esc(pname(id))} · ${esc(siteName(sid))} · ${esc(shortDate(d))}</h2><button class="btn ghost small" data-close>Fermer</button></div>${tsForm(t, p?.prenom)}`,
@@ -1520,7 +1542,7 @@ const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-07.19"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.1"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
