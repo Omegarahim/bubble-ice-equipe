@@ -689,7 +689,7 @@ async function accueilManager(main) {
     ${installHint()}`;
   if (isBoss()) bindFicheSearch(main);
   bindFolds(main);
-  actions(main, { tojour: () => { state.tsMode = "jour"; const old = tsP.map((t) => t.work_date).sort()[0]; if (old) state.tsDate = old; },
+  actions(main, { tojour: () => { state.tsMode = "valider"; },
     general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, notif: enablePush, ...(showPunch ? punchActions(myTs, d, ps) : {}), ...newsActions(news) });
 }
 
@@ -932,6 +932,7 @@ async function viewHeures(main) {
   const nav = { mode: (b) => { state.tsMode = b.dataset.k; render(); } };
   if (mode === "jour") return heuresEquipe(main, seg, nav);
   if (mode === "mois") return heuresMois(main, seg, nav);
+  if (mode === "valider") return heuresAValider(main, seg, nav);
 
   // Saisie après coup : depuis le 1er du mois (et le mois précédent pendant les 7 premiers jours, pour les fermetures après minuit).
   // Les heures dans l'appli commencent le 1er décembre 2026 (choix de Rahim) : rien avant.
@@ -968,6 +969,27 @@ async function viewHeures(main) {
   main.querySelector("#tss")?.addEventListener("change", (e) => { state.tsSite = e.target.value; render(); });
   bindTsForm(main, { user_id: me.id, site_id: site, work_date: d }, render);
   actions(main, { ...nav, pick: (b) => { state.tsDate = b.dataset.d; state.tsSite = b.dataset.s; render(); scrollTo(0, 0); } });
+}
+
+// Toutes les feuilles terminées à valider (31 derniers jours), demande de Noufel via le Copilote (#5).
+async function heuresAValider(main, seg, nav) {
+  const site = curSite(), d = today();
+  const all = await api.timesheets(site, ymd(addDays(new Date(), -31)), d);
+  const P = all.filter((t) => !t.valide && t.depart && t.user_id !== me.id)
+    .sort((a, b) => a.work_date.localeCompare(b.work_date) || pname(a.user_id).localeCompare(pname(b.user_id), "fr"));
+  const days = [...new Set(P.map((t) => t.work_date))];
+  main.innerHTML = `${seg}<div class="row between"><h1>Feuilles à valider · ${P.length}</h1>
+      ${P.length ? `<button class="btn mint" data-act="valall">Valider les ${P.length} feuilles</button>` : ""}</div>
+    ${days.length ? days.map((day) => { const rows = P.filter((t) => t.work_date === day);
+      return `<section class="list"><h2>${esc(longDate(day))}</h2><table class="data stack"><thead><tr><th>Employé</th><th>Boutique</th><th>Arrivée</th><th>Départ</th><th class="num">Travail</th><th class="num">Pause</th><th>Repas</th><th></th></tr></thead><tbody>
+      ${rows.map((t) => `<tr><td><b>${esc(pname(t.user_id))}</b></td><td>${esc(siteName(t.site_id))}</td><td>${services(t).map((x) => x[0]).join("<br>")}</td><td>${services(t).map((x) => x[1] || "…").join("<br>")}</td>
+        <td class="num"><b>${dur(workedMinutes(t))}</b></td><td class="num">${dur(pauseMinutes(t.pauses))}</td><td>${meals(t)}${t.note ? `<br><span class="mute">${esc(t.note)}</span>` : ""}</td>
+        <td><div class="row"><button class="btn mint small" data-act="val" data-id="${t.id}">Valider</button><button class="btn ghost small" data-act="voir" data-d="${day}">Voir la journée</button></div></td></tr>`).join("")}
+      </tbody></table></section>`; }).join("") : `<div class="empty">Aucune feuille à valider. Tout est à jour.</div>`}`;
+  actions(main, { ...nav,
+    val: async (b) => { await run(() => api.validateTimesheet(b.dataset.id, true), "Validée"); render(); },
+    valall: async () => { await run(async () => { for (const t of P) await api.validateTimesheet(t.id, true); }, "Feuilles validées : les employés ne peuvent plus les modifier"); render(); },
+    voir: (b) => { state.tsMode = "jour"; state.tsDate = b.dataset.d; render(); scrollTo(0, 0); } });
 }
 
 // Feuille quotidienne : une par boutique. Noufel voit les 3, un responsable seulement la sienne.
@@ -1731,7 +1753,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.13"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.14"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
