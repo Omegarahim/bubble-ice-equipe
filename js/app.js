@@ -191,8 +191,8 @@ function tabsFor() {
   const t = isMgr()
     ? [["accueil", "Accueil"], ["planning", "Planning"], ["heures", "Heures"], ["messages", "Messages"], ["demandes", "Demandes"], ["equipe", "Équipe"]]
     : [["accueil", "Accueil"], ["heures", "Heures"], ["planning", "Planning"], ["messages", "Messages"], ["demandes", "Demandes"]];
-  // Copilote autonome : seulement les comptes autorisés par le serveur (copilote_config.roles).
-  return copiOn ? [...t, ["copilote", "Copilote"]] : t;
+  // Copilote autonome : pas dans la barre (7 onglets se chevauchent), bouton sur l'Accueil (demande Rahim).
+  return t;
 }
 
 function renderShell() {
@@ -224,6 +224,11 @@ function route() {
   // "#messages/recus" : ouvre un menu sur un onglet précis (liens des notifications).
   let [h, sub] = location.hash.slice(1).split("/");
   // Fiche analytique d'un employé : patrons et administrateur seulement.
+  // Copilote autonome : page ouverte depuis le bouton de l'Accueil (comptes autorisés seulement).
+  if (h === "copilote") {
+    if (copiOn) { view = "copilote"; document.querySelectorAll("nav.tabs a").forEach((a) => a.dataset.tab === "accueil" ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")); return render(); }
+    history.replaceState(null, "", "#accueil"); h = "accueil"; sub = null;
+  }
   if (h === "fiche" || h === "stats") {
     if (isBoss() && (sub || h === "stats")) { if (h === "fiche") state.ficheId = sub; view = h; document.querySelectorAll("nav.tabs a").forEach((a) => a.dataset.tab === "accueil" ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")); return render(); }
     history.replaceState(null, "", "#accueil"); h = "accueil"; sub = null;
@@ -655,6 +660,7 @@ async function accueilManager(main) {
       ${isAdmin() ? `<p class="mute">Compte administrateur : tu vois tout ; tes messages ne partent qu'aux patrons.</p>` : `<div class="row"><button class="btn" data-act="general">Message à toute l'équipe</button><button class="btn" data-act="replace">Trouver un remplaçant</button></div>`}
     </section>
     ${isBoss() ? newsBoss(news) : newsCards(news)}
+    ${copiOn ? `<a class="btn abra" href="#copilote" style="justify-self:start;font-size:inherit;padding:12px 20px">✨ Copilote autonome</a>` : ""}
     ${isBoss() ? `<a class="btn" href="#stats" style="justify-self:start">📊 Statistiques par site</a>` + ficheSearch() : ""}
     ${pushCard()}
     ${foldBlock("stats", `En service aujourd'hui · ${new Set(sh.map((s) => s.user_id)).size}`, true, `<section class="stats">
@@ -1725,7 +1731,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.9"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.10"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
