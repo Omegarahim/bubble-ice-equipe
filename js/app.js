@@ -597,10 +597,11 @@ function newsCards(list) {
 // Actualités « patrons seulement » de l'Administrateur, vues par les patrons : avec un bouton pour lui répondre.
 // (Jamais affiché aux employés / responsables : la base ne leur renvoie pas ces actualités.)
 function newsForBosses(list) {
-  if (me.role !== "patron") return "";
+  // L'Administrateur voit aussi ses actualités « patrons » telles que les patrons les voient (aperçu, sans répondre à lui-même).
+  if (me.role !== "patron" && !isAdmin()) return "";
   return list.filter((n) => n.cible === "patrons").map((n) => `<section class="card news"><p class="news-k">📰 Actualité pour les patrons · de ${esc(n.author_nom || "l'Administrateur")}</p>
     <h2>${esc(n.titre)}</h2>${n.corps ? `<p class="pre">${esc(n.corps)}</p>` : ""}
-    ${n.author_id ? `<button class="btn small" data-act="newsreply" data-id="${n.id}">Répondre à ${esc((n.author_nom || "l'Administrateur").replace(/\s*\(Administrateur\)/, ""))}</button>` : ""}</section>`).join("");
+    ${isAdmin() ? `<p class="mute" style="margin:0">Aperçu : c'est ce que voient les patrons, avec un bouton « Répondre à Rahim ».</p>` : n.author_id ? `<button class="btn small" data-act="newsreply" data-id="${n.id}">Répondre à ${esc((n.author_nom || "l'Administrateur").replace(/\s*\(Administrateur\)/, ""))}</button>` : ""}</section>`).join("");
 }
 // Patrons et administrateur : bouton jaune + actualités en cours, modifiables et supprimables.
 // Les actualités « patrons » de l'Administrateur ne se gèrent que depuis son compte.
@@ -1765,7 +1766,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.16"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.17"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
