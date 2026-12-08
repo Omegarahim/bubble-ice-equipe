@@ -1323,14 +1323,15 @@ function msgItem(m) {
   const kind = m.kind === "general" && /Administrateur/.test(m.sender_nom || "") ? "Aux patrons"
     : { general: "À toute l'équipe", individuel: "Pour toi", dispo: "Remplacement", systeme: "Info" }[m.kind];
   const dispo = m.kind === "dispo"
-    ? (m.reponse ? `<p>Ta réponse : ${tag(m.reponse === "oui" ? ["Disponible", "ok"] : ["Pas disponible", "no"])}</p>`
+    ? (m.pourvu_par ? `<p>${tag(m.pourvu_par === me.id ? ["Confirmé : c'est toi qui remplaces", "ok"] : ["Remplacement pourvu", "info"])}</p>`
+      : m.reponse ? `<p>Ta réponse : ${tag(m.reponse === "oui" ? ["Disponible", "ok"] : ["Pas disponible", "no"])}</p>`
       : `<div class="row"><button class="btn small" data-act="dispo" data-id="${m.id}" data-r="oui">Oui, je suis dispo</button><button class="btn ghost small" data-act="dispo" data-id="${m.id}" data-r="non">Non</button></div>`) : "";
   return `<article class="item${m.read_at ? "" : " unread"}"><div class="row between"><h3>${esc(m.titre)}</h3>${tag([kind, m.kind === "dispo" ? "wait" : "info"])}</div>
     ${m.corps ? `<p class="pre">${esc(m.corps)}</p>` : ""}${dispo}
     <div class="row between"><p class="meta">${m.sender_nom ? "De " + esc(m.sender_nom) + " · " : ""}${esc(ago(m.created_at))}</p>
     <div class="row">${m.sender_id && m.sender_id !== me.id && ["individuel", "general", "systeme"].includes(m.kind)
       ? `<button class="btn small" data-act="reply" data-u="${m.sender_id}" data-t="${esc(m.titre)}">Répondre</button>` : ""}
-    ${m.kind === "dispo" && !m.reponse ? "" : `<button class="btn ghost small" data-act="hidemsg" data-id="${m.id}">Supprimer</button>`}</div></div></article>`;
+    ${m.kind === "dispo" && !m.reponse && !m.pourvu_par ? "" : `<button class="btn ghost small" data-act="hidemsg" data-id="${m.id}">Supprimer</button>`}</div></div></article>`;
 }
 const dispoActions = () => ({
   dispo: async (b) => { await run(() => api.answerDispo(b.dataset.id, b.dataset.r), "Réponse envoyée"); render(); },
@@ -1389,11 +1390,36 @@ async function viewMessages(main) {
     return `<article class="item"><div class="row between"><h3>${esc(m.titre)}</h3>${tag([{ general: "Équipe", individuel: "Individuel", dispo: "Remplacement" }[m.kind] || m.kind, "info"])}</div>
       ${m.corps ? `<p class="pre">${esc(m.corps)}</p>` : ""}
       <p class="meta">${esc(ago(m.created_at))} · ${r.length} destinataire(s) · ${lus} lu(s)${m.kind === "individuel" && r[0] ? " · pour " + r.map((x) => esc(who(x.user_id))).join(", ") : ""}</p>
-      ${m.kind === "dispo" ? `<p><b>Disponibles${m.ref_date ? " le " + esc(shortDate(m.ref_date)) : ""} :</b> ${oui.map((x) => esc(pname(x.user_id))).join(", ") || "<span class='mute'>pas encore de réponse positive</span>"}</p>` : ""}
+      ${m.kind === "dispo" ? (m.pourvu_par ? `<p>${tag([`Pourvu : ${pname(m.pourvu_par)}`, "ok"])}</p>`
+        : `<p><b>Disponibles${m.ref_date ? " le " + esc(shortDate(m.ref_date)) : ""} :</b> ${oui.length ? "" : "<span class='mute'>pas encore de réponse positive</span>"}</p>
+          ${oui.map((x) => `<div class="shift"><span>${esc(pname(x.user_id))}</span>${isMgr() ? `<button class="btn small" data-act="dconf" data-id="${m.id}" data-u="${x.user_id}">Confirmer</button>` : ""}</div>`).join("")}`) : ""}
       <div class="row" style="justify-content:flex-end"><button class="btn ghost small" data-act="hidesent" data-id="${m.id}">Supprimer</button></div>
     </article>`; }).join("") || `<div class="empty">Aucun message envoyé.</div>`}</section>
     ${sent.length ? `<p class="mute">« Supprimer » retire le message de ta liste seulement : les destinataires le gardent.</p>` : ""}`;
-  actions(main, { ...nav, hidesent: async (b) => { await run(() => api.hideSent(b.dataset.id), "Message retiré de ta liste"); render(); } });
+  actions(main, { ...nav, hidesent: async (b) => { await run(() => api.hideSent(b.dataset.id), "Message retiré de ta liste"); render(); },
+    dconf: (b) => { const m = sent.find((x) => x.id === b.dataset.id); if (m) confirmDispoSheet(m, b.dataset.u, sent); } });
+}
+
+// Confirmer un volontaire : choisir la boutique et l'horaire (pré-remplis), le créneau est ajouté au planning.
+async function confirmDispoSheet(m, uid, sent) {
+  const parent = m.parent_id ? sent.find((x) => x.id === m.parent_id) : null;
+  const site0 = (parent ? parent.dispo_site || parent.site_id : m.dispo_site) || people.find((p) => p.id === uid)?.site_id || m.site_id;
+  const own = (await api.shifts(null, m.ref_date, m.ref_date).catch(() => [])).filter((s) => s.user_id === uid);
+  const allowed = sites.filter((s) => me.role !== "responsable" || s.id === me.site_id);
+  openSheet(`<div class="row between"><h2>Confirmer ${esc(pname(uid))}</h2><button class="btn ghost small" data-close>Fermer</button></div>
+    <form id="dcf" class="list">
+      <p class="mute">Remplacement du ${esc(longDate(m.ref_date))}.${own.length ? ` ${esc(pname(uid))} travaille déjà ${own.map((s) => hm(s.debut) + "–" + hm(s.fin) + " (" + esc(siteName(s.site_id)) + ")").join(", ")} : ajuste l'horaire si besoin.` : ""}</p>
+      <label class="f">Boutique<select name="site">${allowed.map((s) => `<option value="${s.id}" ${s.id === site0 ? "selected" : ""}>${esc(siteName(s.id))}</option>`).join("")}</select></label>
+      <div class="grid2"><label class="f">De<input type="time" name="debut" required value="${hm(m.slot_debut)}"></label><label class="f">À<input type="time" name="fin" required value="${hm(m.slot_fin)}"></label></div>
+      <button class="btn">Confirmer et ajouter au planning</button>
+      <p class="mute">${esc(pname(uid))} reçoit la confirmation ; les autres sollicités sont prévenus que c'est pourvu.</p></form>`, (p) => {
+    const f = p.querySelector("#dcf");
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      await run(() => api.dispoConfirm(m.id, uid, f.site.value, f.debut.value, f.fin.value), "Remplacement confirmé");
+      closeSheet(); render();
+    };
+  });
 }
 
 async function composeSheet(kind, pre = {}) {
@@ -1624,7 +1650,7 @@ const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.6"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.7"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

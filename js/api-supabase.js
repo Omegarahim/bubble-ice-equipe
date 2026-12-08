@@ -129,6 +129,7 @@ class SupabaseApi {
   async answerDispo(id, rep) {
     ok(await this.sb.from("message_recipients").update({ reponse: rep, read_at: new Date().toISOString() }).eq("message_id", id).eq("user_id", this.me.id));
   }
+  async dispoConfirm(msg, user, site, debut, fin) { ok(await this.sb.rpc("dispo_confirm", { p_msg: msg, p_user: user, p_site: site, p_debut: debut, p_fin: fin })); }
   async sent() {
     let q = this.sb.from("messages").select("*, recipients:message_recipients(user_id, read_at, reponse)").neq("kind", "systeme")
       .order("created_at", { ascending: false }).limit(60);

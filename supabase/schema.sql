@@ -1067,3 +1067,112 @@ begin
 end $$;
 revoke execute on function public.dispo_extend() from public, anon, authenticated;
 create trigger dispo_extend after update of reponse on public.message_recipients for each row execute function public.dispo_extend();
+-- v2026-12-08.7 (demande Rahim) : confirmer un volontaire de remplacement + alerte la veille si rien n'est pourvu.
+alter table public.messages add column if not exists pourvu_par uuid references public.profiles(id) on delete set null;
+alter table public.messages add column if not exists pourvu_at timestamptz;
+alter table public.messages add column if not exists alerte_veille boolean not null default false;
+
+-- Confirmer : crée le créneau au planning, marque la demande (et son renfort) comme pourvue,
+-- prévient la personne choisie (message « Info ») et les autres sollicités (notification).
+create or replace function public.dispo_confirm(p_msg uuid, p_user uuid, p_site text, p_debut time, p_fin time)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  me profiles; m messages; root uuid; u profiles; others jsonb;
+begin
+  select * into me from profiles where id = auth.uid() and actif;
+  if me is null or me.role not in ('patron','responsable','admin') then raise exception 'Accès refusé'; end if;
+  select * into m from messages where id = p_msg and kind = 'dispo';
+  if m is null then raise exception 'Demande introuvable'; end if;
+  root := coalesce(m.parent_id, m.id);
+  if p_site is null or not public.manages_site(p_site) then raise exception 'Accès refusé'; end if;
+  perform 1 from messages where id = root for update;
+  if exists (select 1 from messages where id = root and pourvu_par is not null) then raise exception 'Ce remplacement est déjà pourvu'; end if;
+  if not exists (select 1 from message_recipients r join messages x on x.id = r.message_id
+                 where (x.id = root or x.parent_id = root) and r.user_id = p_user and r.reponse = 'oui') then
+    raise exception 'Cette personne n''a pas répondu Oui'; end if;
+  if p_debut is null or p_fin is null then raise exception 'Horaire manquant'; end if;
+  select * into u from profiles where id = p_user;
+
+  insert into shifts (user_id, site_id, work_date, debut, fin, poste) values (p_user, p_site, m.ref_date, p_debut, p_fin, 'Remplacement');
+  update messages set pourvu_par = p_user, pourvu_at = now() where id = root or parent_id = root;
+
+  with nm as (insert into messages (sender_id, sender_nom, kind, titre, corps, ref_date, site_id)
+    values (me.id, me.prenom, 'systeme', 'Remplacement confirmé',
+            'C''est confirmé : tu remplaces le ' || to_char(m.ref_date, 'DD/MM') || ' de ' || to_char(p_debut, 'HH24:MI') || ' à ' || to_char(p_fin, 'HH24:MI')
+            || ' à ' || initcap(p_site) || '. Le créneau est ajouté à ton planning. Merci !', m.ref_date, p_site) returning id)
+  insert into message_recipients (message_id, user_id) select nm.id, p_user from nm;
+
+  select jsonb_agg(distinct r.user_id) into others from message_recipients r join messages x on x.id = r.message_id
+  where (x.id = root or x.parent_id = root) and r.user_id <> p_user and r.reponse is distinct from 'non';
+  if others is not null then
+    perform push_notes(jsonb_build_array(jsonb_build_object('users', others, 'title', 'Remplacement pourvu',
+      'body', 'Le remplacement du ' || to_char(m.ref_date, 'DD/MM') || ' est pourvu. Merci pour ta réponse !', 'url', '#messages/recus', 'tag', 'pourvu-' || root)));
+  end if;
+end $$;
+revoke execute on function public.dispo_confirm(uuid, uuid, text, time, time) from public, anon;
+grant execute on function public.dispo_confirm(uuid, uuid, text, time, time) to authenticated;
+
+-- Pas de renfort automatique pour une demande déjà pourvue.
+create or replace function public.dispo_extend() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  m messages; other text; new_id uuid; n int;
+begin
+  if new.reponse is distinct from 'non' or old.reponse is not distinct from new.reponse then return null; end if;
+  select * into m from messages where id = new.message_id for update;
+  if m.kind <> 'dispo' or m.extended or m.parent_id is not null or m.pourvu_par is not null or m.dispo_site not in ('lille','roubaix') then return null; end if;
+  if exists (select 1 from message_recipients r where r.message_id = m.id and r.reponse is distinct from 'non') then return null; end if;
+  update messages set extended = true where id = m.id;
+  other := case m.dispo_site when 'lille' then 'roubaix' else 'lille' end;
+  select count(*) into n from profiles p
+  where p.actif and p.role = 'employe' and p.site_id = other and p.id <> coalesce(m.sender_id, '00000000-0000-0000-0000-000000000000'::uuid)
+    and public.can_replace(p.id, m.ref_date, m.slot_debut, m.slot_fin);
+  if n > 0 then
+    insert into messages (sender_id, sender_nom, kind, titre, corps, ref_date, site_id, slot_debut, slot_fin, dispo_site, parent_id, extended)
+    values (m.sender_id, m.sender_nom, 'dispo', m.titre || ' (renfort ' || initcap(m.dispo_site) || ')', m.corps, m.ref_date, other,
+            m.slot_debut, m.slot_fin, other, m.id, true)
+    returning id into new_id;
+    insert into message_recipients (message_id, user_id)
+    select new_id, p.id from profiles p
+    where p.actif and p.role = 'employe' and p.site_id = other and p.id <> coalesce(m.sender_id, '00000000-0000-0000-0000-000000000000'::uuid)
+      and public.can_replace(p.id, m.ref_date, m.slot_debut, m.slot_fin);
+  end if;
+  if m.sender_id is not null then
+    perform push_hook(jsonb_build_object('type', 'notes', 'items', jsonb_build_array(jsonb_build_object(
+      'users', jsonb_build_array(m.sender_id),
+      'title', 'Personne de ' || initcap(m.dispo_site) || ' n''est dispo',
+      'body', case when n > 0 then 'La demande du ' || to_char(m.ref_date, 'DD/MM') || ' est partie à ' || n || ' employé(s) de ' || initcap(other) || '.'
+                   else 'Aucun employé de ' || initcap(other) || ' n''est libre non plus le ' || to_char(m.ref_date, 'DD/MM') || '.' end,
+      'url', '#messages/envoyes', 'tag', 'ext-' || m.id))));
+  end if;
+  return null;
+end $$;
+
+-- Alerte la veille à midi (heure de Paris) : à tous les patrons, pour chaque demande de remplacement
+-- du lendemain toujours pas pourvue (en précisant s'il y a des volontaires à confirmer). Une seule fois par demande.
+create or replace function public.alerte_remplacements() returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  t timestamp := now() at time zone 'Europe/Paris';
+  bosses jsonb; items jsonb;
+begin
+  if extract(hour from t) <> 12 then return; end if;
+  select jsonb_agg(id) into bosses from profiles where actif and role = 'patron';
+  if bosses is null then return; end if;
+  with d as (
+    select m.id, m.titre, m.ref_date, m.slot_debut, m.slot_fin, coalesce(m.dispo_site, m.site_id) site,
+      (select count(*) from message_recipients r join messages x on x.id = r.message_id
+        where (x.id = m.id or x.parent_id = m.id) and r.reponse = 'oui') oui
+    from messages m
+    where m.kind = 'dispo' and m.parent_id is null and m.pourvu_par is null and not m.alerte_veille
+      and m.ref_date = (t::date + 1)),
+  up as (update messages set alerte_veille = true where id in (select id from d))
+  select jsonb_agg(jsonb_build_object('users', bosses,
+    'title', 'Remplacement non pourvu demain · ' || coalesce(initcap(site), ''),
+    'body', to_char(ref_date, 'DD/MM') || coalesce(' de ' || to_char(slot_debut, 'HH24:MI') || ' à ' || to_char(slot_fin, 'HH24:MI'), '')
+            || case when oui > 0 then ' : ' || oui || ' volontaire(s) à confirmer dans Messages > Envoyés.' else ' : personne n''a accepté pour l''instant.' end,
+    'url', '#messages/envoyes', 'tag', 'veille-' || id)) into items from d;
+  if items is not null then perform push_notes(items); end if;
+end $$;
+revoke execute on function public.alerte_remplacements() from public, anon, authenticated;
+select cron.schedule('alerte-remplacements', '0 * * * *', 'select public.alerte_remplacements()');

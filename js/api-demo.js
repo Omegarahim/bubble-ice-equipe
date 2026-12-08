@@ -184,6 +184,17 @@ export class DemoApi {
     }
     this.save();
   }
+  // Comme dispo_confirm dans schema.sql : créneau ajouté, demande (et renfort) marquée pourvue, la personne est prévenue.
+  async dispoConfirm(msg, user, site, debut, fin) {
+    this.guard(["patron", "responsable", "admin"].includes(this.me.role) && this.manages(site) || this.me.role === "admin");
+    const m = this.db.messages.find((x) => x.id === msg); const root = m.parent_id || m.id;
+    const fam = this.db.messages.filter((x) => x.id === root || x.parent_id === root);
+    if (fam.some((x) => x.pourvu_par)) throw new Error("Ce remplacement est déjà pourvu");
+    if (!this.db.recipients.some((r) => fam.some((x) => x.id === r.message_id) && r.user_id === user && r.reponse === "oui")) throw new Error("Cette personne n'a pas répondu Oui");
+    this.db.shifts.push({ id: uid(), user_id: user, site_id: site, work_date: m.ref_date, debut, fin, poste: "Remplacement" });
+    fam.forEach((x) => { x.pourvu_par = user; x.pourvu_at = new Date().toISOString(); });
+    this.post("systeme", "Remplacement confirmé", `C'est confirmé : tu remplaces le ${m.ref_date.split("-").reverse().slice(0, 2).join("/")} de ${debut} à ${fin}. Le créneau est ajouté à ton planning. Merci !`, [user], m.ref_date, site);
+  }
   // Échanges de créneaux (mêmes règles que la base)
   async swaps() {
     const me = this.me, t = new Date().toISOString().slice(0, 10), nom = (id) => this.db.people.find((p) => p.id === id)?.prenom || null;
