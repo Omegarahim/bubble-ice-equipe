@@ -689,7 +689,7 @@ async function accueilManager(main) {
     ${installHint()}`;
   if (isBoss()) bindFicheSearch(main);
   bindFolds(main);
-  actions(main, { tojour: () => { state.tsMode = "valider"; },
+  actions(main, { tojour: () => { state.tsMode = "valider"; goTo("#heures"); },
     general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, notif: enablePush, ...(showPunch ? punchActions(myTs, d, ps) : {}), ...newsActions(news) });
 }
 
@@ -1753,7 +1753,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.14"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.15"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
