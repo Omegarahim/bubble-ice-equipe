@@ -1,6 +1,6 @@
 // Mode démo : même interface que api-supabase.js, mais les données vivent dans ce navigateur.
 // Les employés (hors Noufel, Mohammed, Bilal, Ryad) sont des noms d'exemple.
-import { ymd, addDays, parseYmd } from "./util.js";
+import { ymd, addDays, parseYmd, busyOnSlot } from "./util.js";
 
 const KEY = "bubble-demo-v1";
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -204,12 +204,15 @@ export class DemoApi {
     return mine.map((m) => ({ ...m, recipients: this.db.recipients.filter((r) => r.message_id === m.id) }))
       .filter((m) => m.kind !== "systeme" && !(this.db.sentHidden || []).includes(this.me.id + ":" + m.id)).sort((a, b) => b.created_at.localeCompare(a.created_at));
   }
-  freeOn(date, site) {
+  freeOn(date, site, debut, fin) {
     return this.db.people.filter((p) => p.actif && p.role === "employe" && this.manages(p.site_id) && (!site || p.site_id === site)
-      && !this.db.shifts.some((s) => s.user_id === p.id && s.work_date === date)
+      && !busyOnSlot(this.db.shifts, p.id, date, debut, fin)
       && !this.db.absences.some((a) => a.user_id === p.id && ["acceptee", "signalee"].includes(a.statut) && date >= a.date_debut && date <= a.date_fin));
   }
-  async free(date, site) { return this.freeOn(date, this.me.role === "responsable" ? this.me.site_id : site).map((p) => this.clean(p)); }
+  async free(date, site, debut, fin) {
+    return this.freeOn(date, this.me.role === "responsable" ? this.me.site_id : site, debut, fin)
+      .map((p) => ({ ...this.clean(p), partiel: this.db.shifts.filter((s) => s.user_id === p.id && s.work_date === date) }));
+  }
   post(kind, titre, corps, ids, ref_date = null, site_id = null) {
     const m = { id: uid(), sender_id: this.me.id, sender_nom: this.me.prenom, kind, titre, corps, ref_date, site_id, created_at: new Date().toISOString() };
     this.db.messages.push(m);
@@ -230,7 +233,7 @@ export class DemoApi {
     return this.db.people.filter((p) => this.canMessage(p)).map((p) => this.clean(p))
       .sort((a, b) => order[a.role] - order[b.role] || a.site_id.localeCompare(b.site_id) || a.prenom.localeCompare(b.prenom));
   }
-  async sendMessage({ cible, titre, corps, user, site, date }) {
+  async sendMessage({ cible, titre, corps, user, site, date, debut, fin }) {
     const me = this.me;
     if (me.role === "employe") this.guard(["un", "responsable", "patron"].includes(cible));
     if (me.role !== "patron") site = me.site_id;
@@ -241,7 +244,7 @@ export class DemoApi {
     else if (cible === "responsable") {
       ids = act.filter((p) => p.role === "responsable" && p.site_id === me.site_id).map((p) => p.id);
       if (!ids.length) ids = act.filter((p) => p.role === "patron").map((p) => p.id);
-    } else if (cible === "libres") ids = this.freeOn(date, site).map((p) => p.id);
+    } else if (cible === "libres") { this.guard(["patron", "responsable"].includes(me.role)); ids = this.freeOn(date, site, debut, fin).map((p) => p.id); }
     else ids = act.filter((p) => p.role !== "patron" && this.manages(p.site_id) && (!site || p.site_id === site)).map((p) => p.id);
     if (!ids.length) throw new Error("Aucun destinataire");
     const kind = cible === "libres" ? "dispo" : ["site", "tous"].includes(cible) ? "general" : "individuel";

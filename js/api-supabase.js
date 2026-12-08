@@ -1,5 +1,6 @@
 // Connexion à Supabase : même interface que api-demo.js.
 // Les règles d'accès (qui voit quoi) sont appliquées par la base elle-même (schema.sql).
+import { ymd, addDays, parseYmd, busyOnSlot } from "./util.js";
 export async function createSupabaseApi(cfg) {
   const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm");
   const sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
@@ -143,17 +144,20 @@ class SupabaseApi {
   async swapDecide(id, okk) { ok(await this.sb.rpc("swap_decide", { p_id: id, p_ok: okk })); }
   async swapCancel(id) { ok(await this.sb.rpc("swap_cancel", { p_id: id })); }
   async hideSent(id) { ok(await this.sb.from("sent_hidden").upsert({ user_id: this.me.id, message_id: id }, { ignoreDuplicates: true })); }
-  async free(date, site) {
+  async free(date, site, debut, fin) {
+    const prev = ymd(addDays(parseYmd(date), -1));
     const [people, sh, ab] = await Promise.all([
       this.people(this.me.role === "responsable" ? this.me.site_id : site),
-      this.sb.from("shifts").select("user_id").eq("work_date", date).then(ok),
+      this.sb.from("shifts").select("user_id, work_date, debut, fin").gte("work_date", prev).lte("work_date", date).then(ok),
       this.sb.from("absences").select("user_id").in("statut", ["acceptee", "signalee"]).lte("date_debut", date).gte("date_fin", date).then(ok),
     ]);
-    const busy = new Set([...sh, ...ab].map((x) => x.user_id));
-    return people.filter((p) => p.actif && p.role === "employe" && !busy.has(p.id));
+    const off = new Set(ab.map((x) => x.user_id));
+    return people.filter((p) => p.actif && p.role === "employe" && !off.has(p.id) && !busyOnSlot(sh, p.id, date, debut, fin))
+      .map((p) => ({ ...p, partiel: sh.filter((s) => s.user_id === p.id && s.work_date === date) }));
   }
   async contacts() { return ok(await this.sb.rpc("contacts")) || []; }
-  async sendMessage({ cible, titre, corps, user, site, date }) {
+  async sendMessage({ cible, titre, corps, user, site, date, debut, fin }) {
+    if (cible === "libres") return ok(await this.sb.rpc("send_replacement", { titre, corps, p_site: site || null, p_date: date, p_debut: debut || null, p_fin: fin || null }));
     return ok(await this.sb.rpc("send_message", { cible, titre, corps, p_user: user || null, p_site: site || null, p_date: date || null }));
   }
 

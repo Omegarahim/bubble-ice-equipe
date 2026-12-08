@@ -1376,7 +1376,7 @@ async function viewMessages(main) {
       <section class="grid2">
         <button class="card" data-act="c" data-k="un" style="text-align:left;cursor:pointer"><h3>À une personne</h3><p class="mute">Message individuel${me.role === "patron" ? ", à un employé, un responsable ou un autre patron" : ", à quelqu'un de ta boutique ou au patron"}.</p></button>
         <button class="card" data-act="c" data-k="site" style="text-align:left;cursor:pointer"><h3>À toute l'équipe</h3><p class="mute">${curSite() ? "Tous les employés de " + esc(siteName(curSite())) : "Tous les employés des 3 boutiques"}.</p></button>
-        <button class="card hero" data-act="c" data-k="libres" style="text-align:left;cursor:pointer"><h3>Trouver un remplaçant</h3><p class="mute">À tous ceux qui ne travaillent pas à une date donnée. Ils répondent oui ou non.</p></button>
+        <button class="card hero" data-act="c" data-k="libres" style="text-align:left;cursor:pointer"><h3>Trouver un remplaçant</h3><p class="mute">À tous ceux qui sont libres à une date et un horaire donnés. Ils répondent oui ou non.</p></button>
       </section>`;
     return actions(main, { ...nav, c: (b) => composeSheet(b.dataset.k) });
   }
@@ -1413,8 +1413,10 @@ async function composeSheet(kind, pre = {}) {
     <form id="cf" class="list">
       ${kind === "un" ? (ppl.length ? `<label class="f">Destinataire${peopleSelect({ name: "user", list: ppl, first: site || me.site_id, selected: pre.user || "", required: true, bosses: "first", placeholder: ppl.length > 1 && !pre.user ? "Choisir…" : "" })}</label>`
           : `<p>${tag(["Personne à qui écrire pour l'instant", "wait"])}</p>`) : ["site", "libres"].includes(kind) ? scope : ""}
-      ${kind === "libres" ? `<div class="grid2"><label class="f">Date à remplacer<input type="date" name="date" value="${tmr}" min="${today()}" required></label>
-        <label class="f">Horaire<input name="horaire" placeholder="ex. 14h – 20h"></label></div><div id="free" class="mute">Recherche…</div>` : ""}
+      ${kind === "libres" ? `<label class="f">Date à remplacer<input type="date" name="date" value="${tmr}" min="${today()}" required></label>
+        <div class="grid2"><label class="f">De<input type="time" name="debut"></label><label class="f">À<input type="time" name="fin"></label></div>
+        <p class="mute" style="margin:0">Avec un horaire, ceux qui travaillent ce jour-là mais pas sur ce créneau (ex. le soir) sont aussi prévenus.</p>
+        <div id="free" class="mute">Recherche…</div>` : ""}
       <label class="f">Titre<input name="titre" required maxlength="120" value="${esc(pre.titre || "")}"></label>
       <label class="f">Message<textarea name="corps"></textarea></label>
       <button class="btn" id="send">Envoyer</button>
@@ -1423,22 +1425,27 @@ async function composeSheet(kind, pre = {}) {
     if (kind === "libres") {
       const upd = async () => {
         const d = f.date.value; if (!d) return;
-        const free = await api.free(d, f.site ? f.site.value || null : null);
+        const deb = f.debut.value, fin = f.fin.value, slot = deb && fin;
+        const free = await api.free(d, f.site ? f.site.value || null : null, slot ? deb : null, slot ? fin : null);
+        const who = (p) => esc(p.prenom) + (me.role === "patron" && !(f.site && f.site.value) ? " (" + esc(siteName(p.site_id)) + ")" : "")
+          + (p.partiel?.length ? ` <span class="mute">· travaille ${p.partiel.map((s) => hm(s.debut) + "–" + hm(s.fin)).join(", ")}</span>` : "");
         panel.querySelector("#free").innerHTML = free.length
-          ? `<b>${free.length} personne(s) ne travaillent pas ce jour-là :</b> ${free.map((p) => esc(p.prenom) + (me.role === "patron" && !(f.site && f.site.value) ? " (" + esc(siteName(p.site_id)) + ")" : "")).join(", ")}`
-          : "Tout le monde est déjà au planning ou absent ce jour-là.";
+          ? `<b>${free.length} personne(s) ${slot ? `libres de ${esc(deb)} à ${esc(fin)}` : "ne travaillent pas ce jour-là"} :</b> ${free.map(who).join(", ")}`
+          : slot ? "Tout le monde travaille déjà sur ce créneau ou est absent." : "Tout le monde est déjà au planning ou absent ce jour-là.";
         panel.querySelector("#send").disabled = !free.length;
         panel.querySelector("#send").textContent = `Envoyer à ${free.length} personne(s)`;
-        f.titre.value = `Dispo le ${shortDate(d)} ?`;
-        f.corps.value = `Bonjour, nous cherchons quelqu'un pour un remplacement le ${longDate(d)}${f.horaire.value ? ", " + f.horaire.value : ""}. Réponds Oui ou Non directement dans l'appli. Merci !`;
+        const h = (t) => t.replace(":", "h").replace(/h00$/, "h");
+        f.titre.value = `Dispo le ${shortDate(d)}${slot ? ` de ${h(deb)} à ${h(fin)}` : ""} ?`;
+        f.corps.value = `Bonjour, nous cherchons quelqu'un pour un remplacement le ${longDate(d)}${slot ? `, de ${h(deb)} à ${h(fin)}` : ""}. Réponds Oui ou Non directement dans l'appli. Merci !`;
       };
-      f.date.onchange = upd; f.horaire.oninput = upd; if (f.site) f.site.onchange = upd; upd();
+      f.date.onchange = upd; f.debut.onchange = upd; f.fin.onchange = upd; if (f.site) f.site.onchange = upd; upd();
     }
     f.onsubmit = async (e) => {
       e.preventDefault();
       const d = formData(f);
       const cible = kind === "site" && me.role === "patron" && !d.site ? "tous" : kind;
-      const n = await run(() => api.sendMessage({ cible, titre: d.titre, corps: d.corps, user: d.user, site: d.site || (me.role === "patron" ? null : me.site_id), date: d.date }));
+      const n = await run(() => api.sendMessage({ cible, titre: d.titre, corps: d.corps, user: d.user, site: d.site || (me.role === "patron" ? null : me.site_id), date: d.date,
+        debut: d.debut && d.fin ? d.debut : null, fin: d.debut && d.fin ? d.fin : null }));
       toast(`Envoyé à ${n} personne(s)`); closeSheet(); state.msgTab = "envoyes"; if (view === "messages") render();
     };
   });
@@ -1616,7 +1623,7 @@ const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.4"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.5"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

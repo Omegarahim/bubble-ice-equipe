@@ -913,3 +913,47 @@ end $$;
 revoke execute on function public.push_on_news() from public, anon, authenticated;
 create trigger push_news_ins after insert on public.news for each row execute function public.push_on_news();
 alter publication supabase_realtime add table public.news;
+
+-- Remplacement sur un horaire précis (v2026-12-08.5, demande Rahim) : sont prévenus les employés
+-- dont le planning ne chevauche pas l'horaire demandé (ex. 13:30–20:00 : quelqu'un en 20:00–00:00 est libre).
+-- Bords qui se touchent = pas de chevauchement. Sans horaire : ceux qui ne travaillent pas du tout ce jour-là.
+create or replace function public.busy_on(p_user uuid, p_date date, p_debut time, p_fin time) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from shifts s
+    where s.user_id = p_user and s.work_date = p_date
+      and (p_debut is null or p_fin is null or (
+        extract(epoch from s.debut) / 60 < (extract(epoch from p_fin) / 60 + case when p_fin <= p_debut then 1440 else 0 end)
+        and extract(epoch from p_debut) / 60 < (extract(epoch from s.fin) / 60 + case when s.fin <= s.debut then 1440 else 0 end))))
+  or (p_debut is not null and p_fin is not null and exists (    -- service de la veille qui finit après minuit
+    select 1 from shifts s
+    where s.user_id = p_user and s.work_date = p_date - 1 and s.fin < s.debut and p_debut < s.fin))
+  or exists (select 1 from absences a where a.user_id = p_user and a.statut in ('acceptee','signalee')
+             and p_date between a.date_debut and a.date_fin)
+$$;
+revoke execute on function public.busy_on(uuid, date, time, time) from public, anon, authenticated;
+
+create or replace function public.send_replacement(titre text, corps text, p_site text, p_date date, p_debut time, p_fin time)
+returns integer language plpgsql security definer set search_path = public as $$
+declare
+  me profiles;
+  msg_id uuid;
+  n int;
+begin
+  select * into me from profiles where id = auth.uid() and actif;
+  if me is null or me.role not in ('patron','responsable') then raise exception 'Accès refusé'; end if;
+  if p_date is null then raise exception 'Date manquante'; end if;
+  if me.role <> 'patron' then p_site := me.site_id; end if;
+  insert into messages (sender_id, sender_nom, kind, titre, corps, ref_date, site_id)
+  values (me.id, me.prenom, 'dispo', titre, corps, p_date, coalesce(p_site, me.site_id)) returning id into msg_id;
+  insert into message_recipients (message_id, user_id)
+  select msg_id, p.id from profiles p
+  where p.actif and p.id <> me.id and p.role = 'employe' and public.manages_site(p.site_id)
+    and (p_site is null or p.site_id = p_site)
+    and not public.busy_on(p.id, p_date, p_debut, p_fin);
+  select count(*) into n from message_recipients where message_id = msg_id;
+  if n = 0 then raise exception 'Aucun destinataire'; end if;
+  return n;
+end $$;
+revoke execute on function public.send_replacement(text, text, text, date, time, time) from public, anon;
+grant execute on function public.send_replacement(text, text, text, date, time, time) to authenticated;

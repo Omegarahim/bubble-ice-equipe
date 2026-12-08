@@ -40,3 +40,20 @@ export const ago = (iso) => {
   if (m < 1440) return `il y a ${Math.round(m / 60)} h`;
   return new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
 };
+
+// Remplacements : la personne a-t-elle un créneau qui chevauche l'horaire demandé ce jour-là ?
+// Bords qui se touchent = pas de chevauchement (20:00–00:00 est libre pour 13:30–20:00). Sans horaire : tout créneau du jour compte.
+const slotMin = (t) => { const [h, m] = String(t).split(":").map(Number); return h * 60 + (m || 0); };
+export function busyOnSlot(shifts, user, date, debut, fin) {
+  const prev = ymd(addDays(parseYmd(date), -1));
+  return shifts.some((s) => {
+    if (s.user_id !== user) return false;
+    const a = slotMin(s.debut), b0 = slotMin(s.fin), b = b0 <= a ? b0 + 1440 : b0;
+    if (s.work_date === date) {
+      if (!debut || !fin) return true;
+      const x = slotMin(debut), y0 = slotMin(fin), y = y0 <= x ? y0 + 1440 : y0;
+      return a < y && x < b;
+    }
+    return s.work_date === prev && debut && fin && b0 < a && slotMin(debut) < b0; // service de la veille qui finit après minuit
+  });
+}
