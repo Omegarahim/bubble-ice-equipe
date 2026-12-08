@@ -957,3 +957,113 @@ begin
 end $$;
 revoke execute on function public.send_replacement(text, text, text, date, time, time) from public, anon;
 grant execute on function public.send_replacement(text, text, text, date, time, time) to authenticated;
+-- v2026-12-08.6 (demande Rahim) : remplaçant libre au moins 2 h d'affilée sur le créneau + renfort Lille ⇄ Roubaix.
+alter table public.messages add column if not exists slot_debut time;
+alter table public.messages add column if not exists slot_fin time;
+alter table public.messages add column if not exists dispo_site text;      -- boutique visée par la recherche (null = toutes)
+alter table public.messages add column if not exists parent_id uuid references public.messages(id) on delete set null;
+alter table public.messages add column if not exists extended boolean not null default false;
+
+-- Plus longue plage libre (en minutes) d'une personne dans le créneau demandé, en tenant compte de ses services
+-- du jour, du service de la veille qui finit après minuit et de celui du lendemain si le créneau passe minuit.
+create or replace function public.free_span(p_user uuid, p_date date, p_debut time, p_fin time) returns int
+language plpgsql stable security definer set search_path = public as $$
+declare
+  x int := extract(epoch from p_debut)::int / 60;
+  y int := extract(epoch from p_fin)::int / 60;
+  cur int; best int := 0; r record;
+begin
+  if y <= x then y := y + 1440; end if;
+  cur := x;
+  for r in
+    select a, b from (
+      select extract(epoch from s.debut)::int / 60 + off as a,
+             extract(epoch from s.fin)::int / 60 + off + case when s.fin <= s.debut then 1440 else 0 end as b
+      from shifts s cross join lateral (select (s.work_date - p_date) * 1440 as off) o
+      where s.user_id = p_user and s.work_date between p_date - 1 and p_date + 1
+    ) t where b > x and a < y order by a
+  loop
+    if r.a > cur then best := greatest(best, r.a - cur); end if;
+    cur := greatest(cur, r.b);
+  end loop;
+  if y > cur then best := greatest(best, y - cur); end if;
+  return best;
+end $$;
+revoke execute on function public.free_span(uuid, date, time, time) from public, anon, authenticated;
+
+-- Peut-on proposer le remplacement à cette personne ? Pas d'absence, et : sans horaire, aucun service ce jour-là ;
+-- avec horaire, au moins 2 h libres d'affilée sur le créneau (ou tout le créneau s'il dure moins de 2 h).
+create or replace function public.can_replace(p_user uuid, p_date date, p_debut time, p_fin time) returns boolean
+language sql stable security definer set search_path = public as $$
+  select not exists (select 1 from absences a where a.user_id = p_user and a.statut in ('acceptee','signalee')
+                     and p_date between a.date_debut and a.date_fin)
+    and case when p_debut is null or p_fin is null
+      then not exists (select 1 from shifts s where s.user_id = p_user and s.work_date = p_date)
+      else public.free_span(p_user, p_date, p_debut, p_fin) >= least(120,
+             case when p_fin > p_debut then extract(epoch from p_fin - p_debut)::int / 60
+                  else 1440 - extract(epoch from p_debut - p_fin)::int / 60 end)
+    end
+$$;
+revoke execute on function public.can_replace(uuid, date, time, time) from public, anon, authenticated;
+
+create or replace function public.send_replacement(titre text, corps text, p_site text, p_date date, p_debut time, p_fin time)
+returns integer language plpgsql security definer set search_path = public as $$
+declare
+  me profiles;
+  msg_id uuid;
+  n int;
+begin
+  select * into me from profiles where id = auth.uid() and actif;
+  if me is null or me.role not in ('patron','responsable') then raise exception 'Accès refusé'; end if;
+  if p_date is null then raise exception 'Date manquante'; end if;
+  if me.role <> 'patron' then p_site := me.site_id; end if;
+  insert into messages (sender_id, sender_nom, kind, titre, corps, ref_date, site_id, slot_debut, slot_fin, dispo_site)
+  values (me.id, me.prenom, 'dispo', titre, corps, p_date, coalesce(p_site, me.site_id), p_debut, p_fin, p_site) returning id into msg_id;
+  insert into message_recipients (message_id, user_id)
+  select msg_id, p.id from profiles p
+  where p.actif and p.id <> me.id and p.role = 'employe' and public.manages_site(p.site_id)
+    and (p_site is null or p.site_id = p_site)
+    and public.can_replace(p.id, p_date, p_debut, p_fin);
+  select count(*) into n from message_recipients where message_id = msg_id;
+  if n = 0 then raise exception 'Aucun destinataire'; end if;
+  return n;
+end $$;
+
+-- Renfort automatique : quand tous les employés de Lille sollicités ont répondu Non, la demande part
+-- aux employés libres de Roubaix (et inversement). Une seule fois par demande ; Lens n'est pas concerné.
+create or replace function public.dispo_extend() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  m messages; other text; new_id uuid; n int;
+begin
+  if new.reponse is distinct from 'non' or old.reponse is not distinct from new.reponse then return null; end if;
+  select * into m from messages where id = new.message_id for update;
+  if m.kind <> 'dispo' or m.extended or m.parent_id is not null or m.dispo_site not in ('lille','roubaix') then return null; end if;
+  if exists (select 1 from message_recipients r where r.message_id = m.id and r.reponse is distinct from 'non') then return null; end if;
+  update messages set extended = true where id = m.id;
+  other := case m.dispo_site when 'lille' then 'roubaix' else 'lille' end;
+  select count(*) into n from profiles p
+  where p.actif and p.role = 'employe' and p.site_id = other and p.id <> coalesce(m.sender_id, '00000000-0000-0000-0000-000000000000'::uuid)
+    and public.can_replace(p.id, m.ref_date, m.slot_debut, m.slot_fin);
+  if n > 0 then
+    insert into messages (sender_id, sender_nom, kind, titre, corps, ref_date, site_id, slot_debut, slot_fin, dispo_site, parent_id, extended)
+    values (m.sender_id, m.sender_nom, 'dispo', m.titre || ' (renfort ' || initcap(m.dispo_site) || ')', m.corps, m.ref_date, other,
+            m.slot_debut, m.slot_fin, other, m.id, true)
+    returning id into new_id;
+    insert into message_recipients (message_id, user_id)
+    select new_id, p.id from profiles p
+    where p.actif and p.role = 'employe' and p.site_id = other and p.id <> coalesce(m.sender_id, '00000000-0000-0000-0000-000000000000'::uuid)
+      and public.can_replace(p.id, m.ref_date, m.slot_debut, m.slot_fin);
+  end if;
+  if m.sender_id is not null then
+    perform push_hook(jsonb_build_object('type', 'notes', 'items', jsonb_build_array(jsonb_build_object(
+      'users', jsonb_build_array(m.sender_id),
+      'title', 'Personne de ' || initcap(m.dispo_site) || ' n''est dispo',
+      'body', case when n > 0 then 'La demande du ' || to_char(m.ref_date, 'DD/MM') || ' est partie à ' || n || ' employé(s) de ' || initcap(other) || '.'
+                   else 'Aucun employé de ' || initcap(other) || ' n''est libre non plus le ' || to_char(m.ref_date, 'DD/MM') || '.' end,
+      'url', '#messages/envoyes', 'tag', 'ext-' || m.id))));
+  end if;
+  return null;
+end $$;
+revoke execute on function public.dispo_extend() from public, anon, authenticated;
+create trigger dispo_extend after update of reponse on public.message_recipients for each row execute function public.dispo_extend();

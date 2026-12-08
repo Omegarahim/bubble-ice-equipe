@@ -41,19 +41,28 @@ export const ago = (iso) => {
   return new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
 };
 
-// Remplacements : la personne a-t-elle un créneau qui chevauche l'horaire demandé ce jour-là ?
-// Bords qui se touchent = pas de chevauchement (20:00–00:00 est libre pour 13:30–20:00). Sans horaire : tout créneau du jour compte.
+
+// Remplacements (mêmes règles que free_span / can_replace dans schema.sql).
+// Plages libres d'une personne dans le créneau demandé : services du jour, de la veille (après minuit) et du lendemain.
 const slotMin = (t) => { const [h, m] = String(t).split(":").map(Number); return h * 60 + (m || 0); };
-export function busyOnSlot(shifts, user, date, debut, fin) {
-  const prev = ymd(addDays(parseYmd(date), -1));
-  return shifts.some((s) => {
-    if (s.user_id !== user) return false;
-    const a = slotMin(s.debut), b0 = slotMin(s.fin), b = b0 <= a ? b0 + 1440 : b0;
-    if (s.work_date === date) {
-      if (!debut || !fin) return true;
-      const x = slotMin(debut), y0 = slotMin(fin), y = y0 <= x ? y0 + 1440 : y0;
-      return a < y && x < b;
-    }
-    return s.work_date === prev && debut && fin && b0 < a && slotMin(debut) < b0; // service de la veille qui finit après minuit
-  });
+const fmtMin = (m) => { m = ((m % 1440) + 1440) % 1440; return pad(Math.floor(m / 60)) + ":" + pad(m % 60); };
+export const REPLACE_MIN = 120; // au moins 2 h libres d'affilée sur le créneau
+export function freeWindows(shifts, user, date, debut, fin) {
+  const x = slotMin(debut), y0 = slotMin(fin), y = y0 <= x ? y0 + 1440 : y0;
+  const base = parseYmd(date).getTime();
+  const busy = shifts.filter((s) => s.user_id === user).map((s) => {
+    const off = Math.round((parseYmd(s.work_date).getTime() - base) / 86400000) * 1440;
+    const a = slotMin(s.debut), b0 = slotMin(s.fin);
+    return [a + off, (b0 <= a ? b0 + 1440 : b0) + off];
+  }).filter(([a, b]) => b > x && a < y).sort((p, q) => p[0] - q[0]);
+  const out = []; let cur = x;
+  for (const [a, b] of busy) { if (a > cur) out.push([cur, a]); cur = Math.max(cur, b); }
+  if (y > cur) out.push([cur, y]);
+  return { windows: out.map(([a, b]) => ({ de: fmtMin(a), a: fmtMin(b), min: b - a })), slot: y - x };
+}
+// Proposer le remplacement ? Sans horaire : aucun service ce jour-là. Avec horaire : 2 h libres d'affilée (ou tout le créneau s'il est plus court).
+export function canReplace(shifts, user, date, debut, fin) {
+  if (!debut || !fin) return !shifts.some((s) => s.user_id === user && s.work_date === date);
+  const { windows, slot } = freeWindows(shifts, user, date, debut, fin);
+  return windows.some((w) => w.min >= Math.min(REPLACE_MIN, slot));
 }

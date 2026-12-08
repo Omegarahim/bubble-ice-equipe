@@ -1,6 +1,6 @@
 // Mode démo : même interface que api-supabase.js, mais les données vivent dans ce navigateur.
 // Les employés (hors Noufel, Mohammed, Bilal, Ryad) sont des noms d'exemple.
-import { ymd, addDays, parseYmd, busyOnSlot } from "./util.js";
+import { ymd, addDays, parseYmd, canReplace, freeWindows } from "./util.js";
 
 const KEY = "bubble-demo-v1";
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -167,7 +167,23 @@ export class DemoApi {
   rec(id) { return this.db.recipients.find((r) => r.message_id === id && r.user_id === this.me.id); }
   async markRead(id) { const r = this.rec(id); if (r && !r.read_at) { r.read_at = new Date().toISOString(); this.save(); } }
   async hideMessage(id) { const r = this.rec(id); if (r) { r.masque = true; r.read_at ||= new Date().toISOString(); this.save(); } }
-  async answerDispo(id, rep) { const r = this.rec(id); r.reponse = rep; r.read_at ||= new Date().toISOString(); this.save(); }
+  async answerDispo(id, rep) { const r = this.rec(id); r.reponse = rep; r.read_at ||= new Date().toISOString(); this.save(); if (rep === "non") this.extend(id); }
+  // Comme dispo_extend dans schema.sql : tout Lille dit Non -> la demande part à Roubaix (et inversement), une seule fois.
+  extend(id) {
+    const m = this.db.messages.find((x) => x.id === id);
+    if (!m || m.kind !== "dispo" || m.extended || m.parent_id || !["lille", "roubaix"].includes(m.dispo_site)) return;
+    if (this.db.recipients.some((r) => r.message_id === id && r.reponse !== "non")) return;
+    m.extended = true;
+    const other = m.dispo_site === "lille" ? "roubaix" : "lille";
+    const ids = this.db.people.filter((p) => p.actif && p.role === "employe" && p.site_id === other && p.id !== m.sender_id
+      && canReplace(this.db.shifts, p.id, m.ref_date, m.slot_debut, m.slot_fin)).map((p) => p.id);
+    if (ids.length) {
+      const c = { ...m, id: uid(), titre: `${m.titre} (renfort ${m.dispo_site === "lille" ? "Lille" : "Roubaix"})`, site_id: other, dispo_site: other, parent_id: m.id, extended: true, created_at: new Date().toISOString() };
+      this.db.messages.push(c);
+      ids.forEach((u) => this.db.recipients.push({ message_id: c.id, user_id: u, read_at: null, reponse: null }));
+    }
+    this.save();
+  }
   // Échanges de créneaux (mêmes règles que la base)
   async swaps() {
     const me = this.me, t = new Date().toISOString().slice(0, 10), nom = (id) => this.db.people.find((p) => p.id === id)?.prenom || null;
@@ -206,12 +222,12 @@ export class DemoApi {
   }
   freeOn(date, site, debut, fin) {
     return this.db.people.filter((p) => p.actif && p.role === "employe" && this.manages(p.site_id) && (!site || p.site_id === site)
-      && !busyOnSlot(this.db.shifts, p.id, date, debut, fin)
+      && canReplace(this.db.shifts, p.id, date, debut, fin)
       && !this.db.absences.some((a) => a.user_id === p.id && ["acceptee", "signalee"].includes(a.statut) && date >= a.date_debut && date <= a.date_fin));
   }
   async free(date, site, debut, fin) {
     return this.freeOn(date, this.me.role === "responsable" ? this.me.site_id : site, debut, fin)
-      .map((p) => ({ ...this.clean(p), partiel: this.db.shifts.filter((s) => s.user_id === p.id && s.work_date === date) }));
+      .map((p) => ({ ...this.clean(p), libre: debut && fin ? freeWindows(this.db.shifts, p.id, date, debut, fin) : null }));
   }
   post(kind, titre, corps, ids, ref_date = null, site_id = null) {
     const m = { id: uid(), sender_id: this.me.id, sender_nom: this.me.prenom, kind, titre, corps, ref_date, site_id, created_at: new Date().toISOString() };
@@ -248,7 +264,9 @@ export class DemoApi {
     else ids = act.filter((p) => p.role !== "patron" && this.manages(p.site_id) && (!site || p.site_id === site)).map((p) => p.id);
     if (!ids.length) throw new Error("Aucun destinataire");
     const kind = cible === "libres" ? "dispo" : ["site", "tous"].includes(cible) ? "general" : "individuel";
-    return this.post(kind, titre, corps, ids, date || null, site || me.site_id);
+    const n = this.post(kind, titre, corps, ids, date || null, site || me.site_id);
+    if (cible === "libres") { Object.assign(this.db.messages[this.db.messages.length - 1], { slot_debut: debut || null, slot_fin: fin || null, dispo_site: site || null }); this.save(); }
+    return n;
   }
 
   // Demandes

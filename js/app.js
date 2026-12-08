@@ -1415,7 +1415,7 @@ async function composeSheet(kind, pre = {}) {
           : `<p>${tag(["Personne à qui écrire pour l'instant", "wait"])}</p>`) : ["site", "libres"].includes(kind) ? scope : ""}
       ${kind === "libres" ? `<label class="f">Date à remplacer<input type="date" name="date" value="${tmr}" min="${today()}" required></label>
         <div class="grid2"><label class="f">De<input type="time" name="debut"></label><label class="f">À<input type="time" name="fin"></label></div>
-        <p class="mute" style="margin:0">Avec un horaire, ceux qui travaillent ce jour-là mais pas sur ce créneau (ex. le soir) sont aussi prévenus.</p>
+        <p class="mute" style="margin:0">Avec un horaire, ceux qui travaillent ce jour-là mais sont libres au moins 2 h d'affilée sur ce créneau sont aussi prévenus. À Lille et Roubaix, si tout le monde répond Non, la demande part automatiquement à l'autre boutique.</p>
         <div id="free" class="mute">Recherche…</div>` : ""}
       <label class="f">Titre<input name="titre" required maxlength="120" value="${esc(pre.titre || "")}"></label>
       <label class="f">Message<textarea name="corps"></textarea></label>
@@ -1428,7 +1428,8 @@ async function composeSheet(kind, pre = {}) {
         const deb = f.debut.value, fin = f.fin.value, slot = deb && fin;
         const free = await api.free(d, f.site ? f.site.value || null : null, slot ? deb : null, slot ? fin : null);
         const who = (p) => esc(p.prenom) + (me.role === "patron" && !(f.site && f.site.value) ? " (" + esc(siteName(p.site_id)) + ")" : "")
-          + (p.partiel?.length ? ` <span class="mute">· travaille ${p.partiel.map((s) => hm(s.debut) + "–" + hm(s.fin)).join(", ")}</span>` : "");
+          + (p.libre && !(p.libre.windows.length === 1 && p.libre.windows[0].min === p.libre.slot)
+            ? ` <span class="mute">· libre ${p.libre.windows.filter((w) => w.min >= 30).map((w) => w.de + "–" + w.a).join(", ")}</span>` : "");
         panel.querySelector("#free").innerHTML = free.length
           ? `<b>${free.length} personne(s) ${slot ? `libres de ${esc(deb)} à ${esc(fin)}` : "ne travaillent pas ce jour-là"} :</b> ${free.map(who).join(", ")}`
           : slot ? "Tout le monde travaille déjà sur ce créneau ou est absent." : "Tout le monde est déjà au planning ou absent ce jour-là.";
@@ -1623,7 +1624,7 @@ const VIEWS = { stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.5"; // garder identique à version.json
+const APP_VERSION = "2026-12-08.6"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
