@@ -1329,3 +1329,23 @@ exception when others then return null;
 end $$;
 revoke execute on function public.copilote_copie() from public, anon, authenticated;
 create trigger copilote_copie after insert on public.copilote for each row execute function public.copilote_copie();
+-- Réveil immédiat de Claude : commentaire sur la PR « boîte aux lettres » dès qu'une demande arrive.
+-- Actif seulement quand Rahim a collé un jeton GitHub (fine-grained, dépôt bubble-ice-equipe, Pull requests: write).
+alter table public.copilote_config add column if not exists gh_token text;
+create or replace function public.copilote_reveil() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare t text;
+begin
+  select gh_token into t from copilote_config where id = 1;
+  if t is null or t = '' then return null; end if;
+  perform net.http_post(
+    url := 'https://api.github.com/repos/Omegarahim/bubble-ice-equipe/issues/1/comments',
+    body := jsonb_build_object('body', 'Copilote : nouvelle demande #' || new.id || ' (réveil immédiat).'),
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Accept', 'application/vnd.github+json',
+      'Authorization', 'Bearer ' || t, 'User-Agent', 'bubble-ice-copilote', 'X-GitHub-Api-Version', '2022-11-28'));
+  update copilote set notifie_at = now() where id = new.id;
+  return null;
+exception when others then return null;
+end $$;
+revoke execute on function public.copilote_reveil() from public, anon, authenticated;
+create trigger copilote_reveil after insert on public.copilote for each row execute function public.copilote_reveil();
