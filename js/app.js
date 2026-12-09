@@ -1375,7 +1375,7 @@ function msgItem(m) {
   const kind = m.kind === "general" && /Administrateur/.test(m.sender_nom || "") ? "Aux patrons"
     : { general: "À toute l'équipe", individuel: "Pour toi", dispo: "Remplacement", systeme: "Info" }[m.kind];
   const dispo = m.kind === "dispo"
-    ? (m.pourvu_par ? `<p>${tag(m.pourvu_par === me.id ? ["Confirmé : c'est toi qui remplaces", "ok"] : ["Remplacement pourvu", "info"])}</p>`
+    ? (m.pourvu_par ? `<p>${tag(m.pourvu_par === me.id ? ["Confirmé : c'est toi qui remplaces", "ok"] : ["Déjà pris · plus disponible", "no"])}</p><p class="mute">Ce remplacement a été confirmé avec quelqu'un d'autre. Merci quand même !</p>`
       : m.reponse ? `<p>Ta réponse : ${tag(m.reponse === "oui" ? ["Disponible", "ok"] : ["Pas disponible", "no"])}</p>`
       : `<div class="row"><button class="btn small" data-act="dispo" data-id="${m.id}" data-r="oui">Oui, je suis dispo</button><button class="btn ghost small" data-act="dispo" data-id="${m.id}" data-r="non">Non</button></div>`) : "";
   return `<article class="item${m.read_at ? "" : " unread"}"><div class="row between"><h3>${esc(m.titre)}</h3>${tag([kind, m.kind === "dispo" ? "wait" : "info"])}</div>
@@ -1386,7 +1386,7 @@ function msgItem(m) {
     ${m.kind === "dispo" && !m.reponse && !m.pourvu_par ? "" : `<button class="btn ghost small" data-act="hidemsg" data-id="${m.id}">Supprimer</button>`}</div></div></article>`;
 }
 const dispoActions = () => ({
-  dispo: async (b) => { await run(() => api.answerDispo(b.dataset.id, b.dataset.r), "Réponse envoyée"); render(); },
+  dispo: async (b) => { await run(() => api.answerDispo(b.dataset.id, b.dataset.r), "Réponse envoyée").catch(() => {}); render(); },
   hidemsg: async (b) => { await run(() => api.hideMessage(b.dataset.id), "Message supprimé"); render(); refreshBadges(); },
   reply: (b) => { const t = b.dataset.t.replace(/^Réponse : /, ""); composeSheet("un", { user: b.dataset.u, titre: t.startsWith("Re : ") ? t : "Re : " + t }); },
 });
@@ -1768,7 +1768,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-08.19"; // garder identique à version.json
+const APP_VERSION = "2026-12-09.1"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
