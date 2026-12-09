@@ -142,6 +142,7 @@ async function start() {
   if (isMgr()) [people, directory] = await Promise.all([api.people(null), api.directory()]);
   api.onNotify(async () => { await refreshBadges(); toast("Nouveau message"); if (view === "messages") render(); });
   renderShell();
+  loadGlass();
   pushRefresh();
   window.addEventListener("hashchange", route);
   await openFromNotification();
@@ -528,6 +529,18 @@ function openTuto(first = false, opts = {}) {
   draw();
 }
 
+/* ---------------- Liquid glass BETA ----------------
+   Réservé au compte Administrateur (Rahim), choix enregistré sur son téléphone.
+   glass.css / glass.js ne sont chargés QUE s'il l'a activé : pour tous les autres comptes, rien ne change. */
+const LG_KEY = "bubble-lg-beta";
+const lgOn = () => { try { return isAdmin() && localStorage.getItem(LG_KEY) === "1"; } catch { return false; } };
+function loadGlass() {
+  if (!lgOn() || document.getElementById("lg-css")) return;
+  const l = document.createElement("link"); l.id = "lg-css"; l.rel = "stylesheet"; l.href = "glass.css?v=" + APP_VERSION;
+  document.head.appendChild(l);
+  const s = document.createElement("script"); s.src = "glass.js?v=" + APP_VERSION; document.body.appendChild(s);
+}
+
 /* ---------------- Paramètres ---------------- */
 const THEMES = [["auto", "Auto"], ["light", "Clair"], ["dark", "Sombre"]];
 function getTheme() { try { return localStorage.getItem("bubble-theme") || "auto"; } catch { return "auto"; } }
@@ -546,7 +559,9 @@ function settingsSheet() {
       <span class="mute">Code : <code>${esc(me.code || "")}</code></span></p></div>
     <div class="group"><h3>Apparence</h3>
       <div class="seg" role="group" aria-label="Apparence">${THEMES.map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${k === t}">${l}</button>`).join("")}</div>
-      <p class="mute">Auto suit le thème de ton téléphone (clair le jour, sombre le soir si tu l'as réglé ainsi).</p></div>
+      <p class="mute">Auto suit le thème de ton téléphone (clair le jour, sombre le soir si tu l'as réglé ainsi).</p>
+      ${isAdmin() ? `<h3 style="margin-top:10px">Liquid glass BETA</h3><div class="seg" role="group" aria-label="Liquid glass BETA"><button data-lg="1" aria-pressed="${lgOn()}">Activé</button><button data-lg="0" aria-pressed="${!lgOn()}">Désactivé</button></div>
+      <p class="mute">Essai réservé à ton compte Admin : verre, barre d'onglets flottante et animations. L'appli se recharge.</p>` : ""}</div>
     <div class="group"><h3>Notifications</h3>${notif}</div>
     ${me.role === "patron" && !api.demo ? `<div class="group"><h3>Administrateur</h3><p class="mute">Un problème avec l'appli, une demande ou une idée ? Écris directement à Rahim.</p><button class="btn small" data-admin>Contacter l'Administrateur</button></div>` : ""}
     <div class="group"><h3>Aide</h3><p class="mute">Revoir la prise en main de l'appli, carte par carte.</p><button class="btn ghost small" data-tuto>Tutoriel</button></div>
@@ -554,6 +569,11 @@ function settingsSheet() {
     p.querySelectorAll("[data-theme-set]").forEach((b) => (b.onclick = () => {
       setTheme(b.dataset.themeSet);
       p.querySelectorAll("[data-theme-set]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    }));
+    p.querySelectorAll("[data-lg]").forEach((b) => (b.onclick = () => {
+      if (!isAdmin()) return;
+      try { localStorage.setItem(LG_KEY, b.dataset.lg); } catch {}
+      location.reload();
     }));
     p.querySelector("[data-pushon]")?.addEventListener("click", async () => { closeSheet(); await enablePush(); settingsSheet(); });
     p.querySelector("[data-pushoff]")?.addEventListener("click", async () => { await pushOff(); pushOn = false; pushCut.set(true); closeSheet(); toast("Notifications coupées sur ce téléphone"); render(); });
@@ -1768,7 +1788,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-09.1"; // garder identique à version.json
+const APP_VERSION = "2026-12-10.1"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
