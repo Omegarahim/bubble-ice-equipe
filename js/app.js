@@ -1052,6 +1052,7 @@ async function heuresEquipe(main, seg, nav) {
         <td>${t ? meals(t) : ""}${t?.note ? `<br><span class="mute">${esc(t.note)}</span>` : ""}</td>
         <td><div class="row">${t ? (t.valide ? `<button class="btn ghost small" data-act="unval" data-id="${t.id}">Annuler validation</button>` : t.depart ? `<button class="btn mint small" data-act="val" data-id="${t.id}">Valider</button>` : `<span class="mute">Départ non pointé</span>`) : ""}
           <button class="btn ghost small" data-act="edit" data-u="${id}" data-s="${sid}">${t ? "Corriger" : "Remplir"}</button>
+          ${(!t || !t.depart) && !isAdmin() && id !== me.id && (d < today() || (d === today() && all.some((x) => hm(x.debut) <= nowHM()))) ? `<button class="btn small" data-act="rappel" data-u="${id}" data-s="${sid}" data-k="${t ? "depart" : "tout"}">🔔 Rappel</button>` : ""}
           ${t && isBoss() ? `<button class="btn danger small" data-act="rmts" data-id="${t.id}" data-n="${esc(pname(id))}">Supprimer</button>` : ""}</div></td></tr>`).join("")}
       </tbody></table>` : `<div class="empty">Personne au planning et aucune feuille ce jour-là.</div>`}</section>`; }).join("")}`;
   main.querySelector("#tsd").onchange = (e) => { state.tsDate = e.target.value || today(); render(); };
@@ -1060,6 +1061,11 @@ async function heuresEquipe(main, seg, nav) {
   const shift = (n) => { state.tsDate = ymd(addDays(parseYmd(d), n)); render(); };
   actions(main, {
     ...nav, prev: () => shift(-1), next: () => shift(1),
+    // Rappel de pointage oublié (demande de Noufel via le Copilote #8) : message individuel + notification à la personne.
+    rappel: async (b) => { const quoi = b.dataset.k === "depart" ? "ton départ" : "ton arrivée et ton départ";
+      await run(() => api.sendMessage({ cible: "un", user: b.dataset.u, titre: `Rappel : pointage oublié le ${shortDate(d)}`,
+        corps: `Bonjour ${pname(b.dataset.u)}, tu as oublié de pointer ${quoi} le ${longDate(d)} à ${siteName(b.dataset.s)}. Va dans Heures, choisis ce jour-là et remplis ta feuille. Merci !` }),
+        `Rappel envoyé à ${pname(b.dataset.u)}`).catch(() => {}); b.disabled = true; b.textContent = "Rappel envoyé ✓"; },
     val: async (b) => { await run(() => api.validateTimesheet(b.dataset.id, true), "Validée"); render(); },
     unval: async (b) => { await run(() => api.validateTimesheet(b.dataset.id, false)); render(); },
     valall: async () => { for (const t of ts.filter((x) => !x.valide && x.depart)) await api.validateTimesheet(t.id, true); toast("Feuilles validées : les employés ne peuvent plus les modifier"); render(); },
@@ -1784,7 +1790,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-10.3"; // garder identique à version.json
+const APP_VERSION = "2026-12-10.4"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
