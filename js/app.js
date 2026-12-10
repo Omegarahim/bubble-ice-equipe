@@ -793,18 +793,34 @@ async function viewFiche(main) {
 const durM = (v) => (v === null ? "—" : `${v < 0 ? "−" : ""}${dur(Math.round(Math.abs(v)))}`);
 async function viewStats(main) {
   if (!isBoss()) { location.hash = "#accueil"; return; }
-  const sid = state.statSite || "lille";
-  const site = sites.find((x) => x.id === sid) || sites[0];
+  // Boutique choisie avec les boutons habituels du haut (Toutes/Lille/Lens/Roubaix), demande Rahim.
+  const site = siteFilter ? sites.find((x) => x.id === siteFilter) : null;
   const w = siteStats({ sites: [], userIds: new Set(), shifts: [], sheets: [] }).w;
   const [shifts, sheets] = await Promise.all([api.shifts(null, w.from, w.to), api.timesheets(null, w.from, w.to)]);
   const ids = new Set(people.filter((p) => p.role !== "admin").map((p) => p.id));
   for (const x of [...shifts, ...sheets]) if (!people.some((p) => p.id === x.user_id && p.role === "admin")) ids.add(x.user_id);
   const st = siteStats({ sites, userIds: ids, shifts, sheets });
-  const r = st.res[site.id], b = r.badge, cb = r.cleanBadge, h = horairesOf(site);
   const order = ["lille", "roubaix", "lens"].filter((id) => sites.some((x) => x.id === id));
+  const avgClean = (id) => (st.res[id].clean.avg === null ? "—" : dur(Math.round(Math.max(0, st.res[id].clean.avg))));
+  if (!site) {
+    // « Toutes » : un résumé par boutique ; le détail s'ouvre avec les boutons du haut.
+    main.innerHTML = `<p><a href="#accueil">← Accueil</a></p>
+    <h1>Statistiques par site</h1>
+    <p class="mute">Toutes les boutiques · du ${esc(numDate(st.w.from))} à aujourd'hui. Choisis une boutique en haut de l'écran pour voir le détail.</p>
+    ${order.map((id) => { const r = st.res[id], b = r.badge, cb = r.cleanBadge; return `<section class="card">
+      <div class="row between" style="align-items:center;flex-wrap:wrap;gap:10px"><h2 style="margin:0">${esc(siteName(id))}</h2>
+        ${b ? `<span class="fbadge" style="background:${b.color};color:${b.ink}">${esc(b.label)}</span>` : `<span class="fbadge" style="background:var(--soft);color:var(--mute)">Pas encore de badge</span>`}</div>
+      <section class="stats">
+        <div class="stat"><b>${fmtMin(r.p.avg)}</b><span>${r.p.avg !== null && r.p.avg < 0 ? "d'avance" : "de retard"} moyen par journée</span></div>
+        <div class="stat"><b>${r.p.days ? pct(r.p.latePct) : "—"}</b><span>journées en retard (${r.p.lateDays} sur ${r.p.days})</span></div>
+        <div class="stat"><b>${avgClean(id)}</b><span>de ménage après la fermeture${cb ? " · " + esc(cb.label) : ""}</span></div>
+      </section></section>`; }).join("")}
+    <p class="mute" style="font-size:13px">🔒 Visible uniquement par les patrons et l'administrateur.</p>`;
+    return;
+  }
+  const r = st.res[site.id], b = r.badge, cb = r.cleanBadge, h = horairesOf(site);
   main.innerHTML = `<p><a href="#accueil">← Accueil</a></p>
     <h1>Statistiques par site</h1>
-    <div class="seg">${order.map((id) => `<button data-act="site" data-id="${id}" aria-pressed="${id === site.id}">${esc(siteName(id))}</button>`).join("")}</div>
     <section class="card" style="text-align:center;justify-items:center">
       <p class="mute">${esc(site.nom)} · du ${esc(numDate(st.w.from))} à aujourd'hui</p>
       ${b ? `<span class="fbadge big" style="background:${b.color};color:${b.ink}">${esc(b.label)}</span>` : `<span class="fbadge big" style="background:var(--soft);color:var(--mute)">Pas encore de badge</span>`}
@@ -836,7 +852,7 @@ async function viewStats(main) {
         <p class="mute">${[1, 2, 3, 4, 5, 6, 0].map((d) => `${JOURS[d]} ${esc(h.fermeture[d] || "—")}`).join(" · ")}</p>
         <button class="btn ghost small" data-act="hor" style="justify-self:start">Modifier les horaires</button></section>
     </section>`;
-  actions(main, { site: (bt) => { state.statSite = bt.dataset.id; render(); }, hor: () => horairesSheet(site) });
+  actions(main, { hor: () => horairesSheet(site) });
 }
 function horairesSheet(site) {
   const h = horairesOf(site);
@@ -1768,7 +1784,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-10.2"; // garder identique à version.json
+const APP_VERSION = "2026-12-10.3"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
