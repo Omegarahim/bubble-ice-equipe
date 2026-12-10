@@ -1657,16 +1657,19 @@ function answerSheet(r) {
 /* ---------------- Équipe ---------------- */
 async function viewEquipe(main) {
   people = await api.people(null);
+  // Qui a activé les notifications (demande de Noufel via le Copilote #9) : visible patrons + admin seulement.
+  const notif = isBoss() ? new Set((await api.notifActives().catch(() => [])).map((x) => x.user_id)) : null;
   const site = curSite();
   const list = site ? [site] : sites.map((s) => s.id);
   const order = { patron: 0, responsable: 1, employe: 2 };
   main.innerHTML = `<div class="row between"><h1>Équipe</h1><button class="btn" data-act="add">Ajouter une personne</button></div>
     <p class="mute">Chaque personne se connecte avec son code et son PIN. Toi seul·e vois les codes ; le PIN n'est montré qu'à la création.</p>
+    ${notif ? `<p class="mute">🔔 = la personne a activé les notifications sur au moins un téléphone. 🔕 = elle ne reçoit pas les alertes (planning, messages, rappels) : demande-lui de toucher « Activer les notifications » sur son Accueil.</p>` : ""}
     ${list.map((sid) => { const ppl = people.filter((p) => p.site_id === sid && !p.supprime && p.role !== "admin").sort((a, b) => order[a.role] - order[b.role] || a.prenom.localeCompare(b.prenom));
-      return `<section class="list"><h2>${esc(siteName(sid))} <span class="mute">· ${ppl.filter((p) => p.actif && p.role === "employe").length} employé·e·s</span></h2>
+      return `<section class="list"><h2>${esc(siteName(sid))} <span class="mute">· ${ppl.filter((p) => p.actif && p.role === "employe").length} employé·e·s${notif ? ` · 🔔 ${ppl.filter((p) => p.actif && notif.has(p.id)).length}/${ppl.filter((p) => p.actif).length} notifs activées` : ""}</span></h2>
       <table class="data stack"><thead><tr><th>Nom</th><th>Rôle</th><th>Code</th><th></th></tr></thead><tbody>
       ${ppl.map((p) => { const can = p.id !== me.id && (isBoss() || p.role === "employe");
-        return `<tr><td><b>${esc(p.prenom)} ${esc(p.nom)}</b>${p.actif ? "" : " " + tag(["Désactivé", "no"])}</td><td>${esc(ROLE[p.role])}</td><td><code>${esc(p.code)}</code></td>
+        return `<tr><td><b>${esc(p.prenom)} ${esc(p.nom)}</b>${p.actif ? "" : " " + tag(["Désactivé", "no"])}${notif && p.actif ? " " + tag(notif.has(p.id) ? ["🔔 Notifs activées", "ok"] : ["🔕 Notifs non activées", "wait"]) : ""}</td><td>${esc(ROLE[p.role])}</td><td><code>${esc(p.code)}</code></td>
         <td>${can ? `<div class="row"><button class="btn ghost small" data-act="pin" data-id="${p.id}">Nouveau PIN</button>
           <button class="btn ${p.actif ? "danger" : "mint"} small" data-act="act" data-id="${p.id}" data-v="${p.actif ? 0 : 1}">${p.actif ? "Désactiver" : "Réactiver"}</button>
           <button class="btn ghost small" data-act="del" data-id="${p.id}">Supprimer</button></div>` : ""}</td></tr>`; }).join("")}
@@ -1790,7 +1793,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-10.4"; // garder identique à version.json
+const APP_VERSION = "2026-12-10.5"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
