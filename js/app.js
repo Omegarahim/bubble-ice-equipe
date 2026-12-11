@@ -1364,7 +1364,7 @@ function planDay(main, { sh, list, rowsFor, others, sw, absOn, seg, pview, addro
       const mine = dayShifts(sh, p.id, d), col = TL_COLORS[i % TL_COLORS.length], away = mine.filter((x) => x.site_id !== sid);
       const bars = mine.map((x) => { const [s0, e0] = tlSpan(x), left = tlPct(s0), w = Math.max(tlPct(e0) - left, 2), ed = canEdit(x, sid);
         return `<div class="tl-bar${x.site_id !== sid ? " away" : ""}${ed ? " drag" : ""}" ${x.site_id === sid ? `style="left:${left}%;width:${w}%;background:${col}"` : `style="left:${left}%;width:${w}%"`}
-          data-id="${x.id}" data-u="${p.id}" data-s="${sid}" title="${hm(x.debut)}–${hm(x.fin)} · ${esc(siteName(x.site_id))}">${tlH(s0)}–${tlH(e0)}</div>`; }).join("");
+          data-id="${x.id}" data-u="${p.id}" data-s="${sid}" title="${hm(x.debut)}–${hm(x.fin)} · ${esc(siteName(x.site_id))}">${ed ? `<span class="tl-h" data-h="l" aria-label="Changer le début"></span>` : ""}<span class="tl-lab">${tlH(s0)}–${tlH(e0)}</span>${ed ? `<span class="tl-h" data-h="r" aria-label="Changer la fin"></span>` : ""}</div>`; }).join("");
       return `<div class="tl-row"><div class="tl-name">${esc(p.prenom)}${away.length ? `<small>+ ${esc(siteName(away[0].site_id))}</small>` : ""}</div>
         <div class="tl-track"><button class="tl-empty" data-act="cell" data-u="${p.id}" data-d="${d}" data-s="${sid}" aria-label="Créneau de ${esc(p.prenom)}"></button>${bars}</div></div>`;
     }).join("") || `<p class="mute tl-none">Personne au planning de ${esc(siteName(sid))} ce jour-là.</p>`;
@@ -1385,7 +1385,7 @@ function planDay(main, { sh, list, rowsFor, others, sw, absOn, seg, pview, addro
       <button class="tl-date" data-act="dtoday" ${isToday ? "disabled" : ""}><b>${esc(shortDate(d))}</b><small>${isToday ? "aujourd'hui" : "↺ aujourd'hui"}</small></button>
       <button class="btn ghost small" data-act="dnav" data-n="1" aria-label="Jour suivant">→</button></div>${seg}</div>
     ${swapsManager(sw)}${parts.join("")}
-    <p class="tl-hint">Glisse un créneau pour le déplacer · touche-le pour le modifier · touche une ligne vide pour ajouter un autre créneau.</p>`;
+    <p class="tl-hint">Glisse un créneau pour le déplacer, ses poignées ▏▕ pour avancer le début ou la fin · touche-le pour le modifier · touche une ligne vide pour ajouter un autre créneau.</p>`;
   actions(main, {
     pview, addrow, nav, dnav: nav, dtoday: () => { state.planDay = today(); render(); }, ...swapActions(),
     cell: (b) => shiftSheet(b.dataset.u, b.dataset.d, b.dataset.s, dayShifts(sh, b.dataset.u, b.dataset.d)),
@@ -1415,28 +1415,35 @@ function planDay(main, { sh, list, rowsFor, others, sw, absOn, seg, pview, addro
       });
     },
   });
-  // Glisser une barre : déplace le créneau par pas de 15 min. Un simple toucher ouvre la fiche.
+  // Glisser une barre : déplace le créneau par pas de 15 min. Les poignées aux deux bouts avancent/reculent
+  // seulement le début ou la fin (ex. arrivée plus tard prévue : pas compté en retard). Un simple toucher ouvre la fiche.
   main.querySelectorAll(".tl-bar").forEach((bar) => {
-    let x0 = null, moved = false, w = 1, delta = 0;
-    bar.onpointerdown = (e) => { if (e.button > 0) return; x0 = e.clientX; moved = false; delta = 0; w = bar.parentElement.getBoundingClientRect().width; if (bar.classList.contains("drag")) bar.setPointerCapture(e.pointerId); };
+    let x0 = null, moved = false, w = 1, na = 0, ne = 0, mode = "m";
+    const x = sh.find((y) => y.id === bar.dataset.id), [s0, e0] = tlSpan(x), lab = bar.querySelector(".tl-lab");
+    bar.onpointerdown = (e) => { if (e.button > 0) return; x0 = e.clientX; moved = false; na = s0; ne = e0; mode = e.target.closest(".tl-h")?.dataset.h || "m";
+      const r = bar.getBoundingClientRect(); // doigt près d'un bout = poignée (zone plus large que le trait)
+      if (mode === "m" && r.width > 60) mode = e.clientX - r.left < 18 ? "l" : r.right - e.clientX < 18 ? "r" : "m";
+      w = bar.parentElement.getBoundingClientRect().width; if (bar.classList.contains("drag")) bar.setPointerCapture(e.pointerId); };
     bar.onpointermove = (e) => {
       if (x0 === null || !bar.classList.contains("drag")) return;
-      const dx = e.clientX - x0; if (Math.abs(dx) > 8) moved = true; if (!moved) return;
-      delta = Math.round((dx / w) * TL_W / 15) * 15;
-      bar.style.transform = `translateX(${(delta / TL_W) * w}px)`; bar.classList.add("moving");
-      const x = sh.find((y) => y.id === bar.dataset.id), [s0, e0] = tlSpan(x); bar.textContent = `${tlH(s0 + delta)}–${tlH(e0 + delta)}`;
+      const dx = e.clientX - x0; if (Math.abs(dx) > (mode === "m" ? 8 : 3)) moved = true; if (!moved) return;
+      const dm = Math.round((dx / w) * TL_W / 15) * 15;
+      if (mode === "m") { na = s0 + dm; ne = e0 + dm; }
+      else if (mode === "l") { na = Math.min(s0 + dm, e0 - 30); ne = e0; }
+      else { na = s0; ne = Math.max(e0 + dm, s0 + 30); }
+      bar.style.left = `${tlPct(na)}%`; bar.style.width = `${Math.max(tlPct(ne) - tlPct(na), 2)}%`; bar.classList.add("moving");
+      lab.textContent = `${tlH(na)}–${tlH(ne)}`;
     };
-    bar.onpointercancel = () => { x0 = null; bar.style.transform = ""; bar.classList.remove("moving"); };
+    bar.onpointercancel = () => { x0 = null; render(); };
     bar.onpointerup = async () => {
       if (x0 === null) return; x0 = null;
-      const x = sh.find((y) => y.id === bar.dataset.id);
       if (!moved) return shiftSheet(bar.dataset.u, d, bar.dataset.s, dayShifts(sh, bar.dataset.u, d), canEdit(x, bar.dataset.s) ? x.id : null);
-      if (!delta) { bar.style.transform = ""; bar.classList.remove("moving"); return; }
-      const [s0, e0] = tlSpan(x), a = s0 + delta, e = e0 + delta;
-      const clash = dayShifts(sh, x.user_id, d).find((y) => y.id !== x.id && (([ya, ye]) => a < ye && ya < e)(tlSpan(y)));
+      if (na === s0 && ne === e0) return render();
+      const clash = dayShifts(sh, x.user_id, d).find((y) => y.id !== x.id && (([ya, ye]) => na < ye && ya < ne)(tlSpan(y)));
       if (clash) { toast(`Chevauche le créneau ${hm(clash.debut)}–${hm(clash.fin)} à ${siteName(clash.site_id)}`); return render(); }
-      if (a < 360 || e > 1440 + 360) { toast("Le créneau doit rester entre 6 h et 6 h du matin"); return render(); }
-      await run(() => api.saveShift({ id: x.id, user_id: x.user_id, site_id: x.site_id, work_date: x.work_date, debut: tlHM(a), fin: tlHM(e), poste: x.poste || "" }), `Créneau déplacé : ${tlH(a)}–${tlH(e)}`).catch(() => {});
+      if (na < 360 || ne > 1440 + 360) { toast("Le créneau doit rester entre 6 h et 6 h du matin"); return render(); }
+      const what = mode === "m" ? "Créneau déplacé" : mode === "l" ? "Début modifié" : "Fin modifiée";
+      await run(() => api.saveShift({ id: x.id, user_id: x.user_id, site_id: x.site_id, work_date: x.work_date, debut: tlHM(na), fin: tlHM(ne), poste: x.poste || "" }), `${what} : ${tlH(na)}–${tlH(ne)}`).catch(() => {});
       render();
     };
   });
@@ -1929,7 +1936,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-11.2"; // garder identique à version.json
+const APP_VERSION = "2026-12-11.3"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
