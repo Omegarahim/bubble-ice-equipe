@@ -1434,6 +1434,7 @@ function planDay(main, { sh: sh0, list, rowsFor, others, sw, absOn, seg, pview, 
   });
   // Glisser une barre : déplace le créneau par pas de 15 min. Les poignées aux deux bouts avancent/reculent
   // seulement le début ou la fin (ex. arrivée plus tard prévue : pas compté en retard). Un simple toucher ouvre la fiche.
+  main.querySelectorAll("section.tl").forEach((t) => { t.oncontextmenu = (e) => e.preventDefault(); t.onselectstart = (e) => e.preventDefault(); });
   main.querySelectorAll(".tl-bar").forEach((bar) => {
     let x0 = null, moved = false, w = 1, na = 0, ne = 0, mode = "m";
     const x = sh.find((y) => y.id === bar.dataset.id), [s0, e0] = tlSpan(x), lab = bar.querySelector(".tl-lab");
@@ -1953,7 +1954,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-11.4"; // garder identique à version.json
+const APP_VERSION = "2026-12-11.5"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
