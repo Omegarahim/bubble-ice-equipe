@@ -1327,7 +1327,7 @@ const tlH = (m) => { m %= 1440; const h = Math.floor(m / 60), mm = m % 60; retur
 const tlHM = (m) => { m = ((m % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
 const staffLevel = (n) => (n <= 1 ? "l1" : n === 2 ? "l2" : n <= 4 ? "l3" : "l4");
 
-function planDay(main, { sh, list, rowsFor, sw, absOn, seg, pview, addrow }) {
+function planDay(main, { sh, list, rowsFor, others, sw, absOn, seg, pview, addrow }) {
   const d = state.planDay, dow = parseYmd(d).getDay();
   const nav = (b) => { state.planDay = ymd(addDays(parseYmd(d), +b.dataset.n)); render(); };
   const canEdit = (x, sid) => !x.readonly && x.site_id === sid && (isBoss() || x.site_id === me.site_id);
@@ -1358,34 +1358,50 @@ function planDay(main, { sh, list, rowsFor, sw, absOn, seg, pview, addrow }) {
       return `<div class="tl-alert"><p><b>${from} : ${name} ${until}</b></p>
         <button class="btn small" data-act="gapadd" data-s="${sid}" data-a="${g.start}" data-b="${g.end}">+ Ajouter</button></div>`;
     });
-    const rows = ppl.map((p, i) => {
-      const mine = dayShifts(sh, p.id, d), a = absOn(p.id, d), col = TL_COLORS[i % TL_COLORS.length];
+    // Lignes : seulement les personnes en poste ici ce jour-là ; « + Ajouter une personne » pour les autres.
+    const working = ppl.filter((p) => here.some((x) => x.user_id === p.id));
+    const rows = working.map((p, i) => {
+      const mine = dayShifts(sh, p.id, d), col = TL_COLORS[i % TL_COLORS.length], away = mine.filter((x) => x.site_id !== sid);
       const bars = mine.map((x) => { const [s0, e0] = tlSpan(x), left = tlPct(s0), w = Math.max(tlPct(e0) - left, 2), ed = canEdit(x, sid);
         return `<div class="tl-bar${x.site_id !== sid ? " away" : ""}${ed ? " drag" : ""}" ${x.site_id === sid ? `style="left:${left}%;width:${w}%;background:${col}"` : `style="left:${left}%;width:${w}%"`}
-          data-id="${x.id}" data-u="${p.id}" data-s="${sid}" title="${hm(x.debut)}–${hm(x.fin)} · ${esc(siteName(x.site_id))}">${x.site_id !== sid ? esc(siteName(x.site_id)) + " " : ""}${tlH(s0)}–${tlH(e0)}</div>`; }).join("");
-      return `<div class="tl-row"><div class="tl-name">${esc(p.prenom)}${p.site_id !== sid && p.role !== "patron" ? `<small>${esc(siteName(p.site_id))}</small>` : ""}${a ? `<small class="tl-abs">${esc(ABT[a.type])}</small>` : ""}</div>
-        <div class="tl-track">${a ? "" : `<button class="tl-empty" data-act="cell" data-u="${p.id}" data-d="${d}" data-s="${sid}" aria-label="Créneau de ${esc(p.prenom)}"></button>`}${bars}</div></div>`;
-    }).join("");
+          data-id="${x.id}" data-u="${p.id}" data-s="${sid}" title="${hm(x.debut)}–${hm(x.fin)} · ${esc(siteName(x.site_id))}">${tlH(s0)}–${tlH(e0)}</div>`; }).join("");
+      return `<div class="tl-row"><div class="tl-name">${esc(p.prenom)}${away.length ? `<small>+ ${esc(siteName(away[0].site_id))}</small>` : ""}</div>
+        <div class="tl-track"><button class="tl-empty" data-act="cell" data-u="${p.id}" data-d="${d}" data-s="${sid}" aria-label="Créneau de ${esc(p.prenom)}"></button>${bars}</div></div>`;
+    }).join("") || `<p class="mute tl-none">Personne au planning de ${esc(siteName(sid))} ce jour-là.</p>`;
     const eff = slots.map((s) => `<i class="${s.who.length ? staffLevel(s.who.length) : s.opened ? "l1" : ""}" title="${tlH(s.m)} : ${s.who.length} pers."></i>`).join("");
-    return `<section class="list tl"><div class="row between"><h2>${esc(siteName(sid))}</h2>
-        <button class="btn mint small" data-act="addrow" data-s="${sid}">+ Ajouter une personne</button></div>
+    return `<section class="tl"><div class="tl-sh"><h2>${esc(siteName(sid))}</h2>
+        <button class="btn mint small" data-act="dayadd" data-s="${sid}">+ Ajouter une personne</button></div>
       <div class="tl-grid">
         <div class="tl-row tl-head"><div class="tl-name"></div><div class="tl-track">${ticks.map((t) => `<span style="left:${tlPct(t * 60)}%">${t % 24}h</span>`).join("")}</div></div>
         ${rows}
         <div class="tl-row tl-eff"><div class="tl-name">Effectif</div><div class="tl-track"><div class="tl-effbar">${eff}</div></div></div>
       </div>
       <div class="tl-legend"><span><i class="l1"></i>1 pers. ou moins</span><span><i class="l2"></i>2</span><span><i class="l3"></i>3–4</span><span><i class="l4"></i>5+</span></div>
-      ${close === null ? `<p class="mute">Horaires de fermeture inconnus pour ce jour : pas d'alerte d'effectif.</p>` : alerts.join("") || `<p class="mute">✓ Au moins 2 personnes pendant toute l'ouverture (${tlH(open)} – ${tlH(close)}).</p>`}</section>`;
+      ${close === null ? `<p class="mute">Horaires de fermeture inconnus pour ce jour : pas d'alerte d'effectif.</p>` : alerts.join("") || `<p class="tl-ok">✓ 2 personnes ou plus pendant toute l'ouverture (${tlH(open)}–${tlH(close)})</p>`}
+</section>`;
   });
-  main.innerHTML = `<div class="row between"><h1>Planning</h1>${seg}</div>
-    <div class="row between tl-nav"><button class="btn ghost small" data-act="dnav" data-n="-1" aria-label="Jour précédent">←</button>
-      <b>${esc(longDate(d))}</b><button class="btn ghost small" data-act="dnav" data-n="1" aria-label="Jour suivant">→</button></div>
-    ${d !== today() ? `<div class="row" style="justify-content:center"><button class="btn ghost small" data-act="dtoday">Aujourd'hui</button></div>` : ""}
+  const isToday = d === today();
+  main.innerHTML = `<div class="tl-top"><div class="tl-nav"><button class="btn ghost small" data-act="dnav" data-n="-1" aria-label="Jour précédent">←</button>
+      <button class="tl-date" data-act="dtoday" ${isToday ? "disabled" : ""}><b>${esc(shortDate(d))}</b><small>${isToday ? "aujourd'hui" : "↺ aujourd'hui"}</small></button>
+      <button class="btn ghost small" data-act="dnav" data-n="1" aria-label="Jour suivant">→</button></div>${seg}</div>
     ${swapsManager(sw)}${parts.join("")}
-    <p class="mute">Glisse un créneau pour le déplacer, touche-le pour le modifier, touche une ligne vide pour en ajouter un.</p>`;
+    <p class="tl-hint">Glisse un créneau pour le déplacer · touche-le pour le modifier · touche une ligne vide pour ajouter un autre créneau.</p>`;
   actions(main, {
     pview, addrow, nav, dnav: nav, dtoday: () => { state.planDay = today(); render(); }, ...swapActions(),
     cell: (b) => shiftSheet(b.dataset.u, b.dataset.d, b.dataset.s, dayShifts(sh, b.dataset.u, b.dataset.d)),
+    // Ajouter une personne au planning du jour : toute l'équipe de la boutique + renforts possibles, puis la fiche créneau.
+    dayadd: (b) => {
+      const sid = b.dataset.s, here = new Set(sh.filter((x) => x.site_id === sid && x.work_date === d).map((x) => x.user_id));
+      const cand = [...rowsFor(sid), ...others(sid)].filter((p, i, arr) => !here.has(p.id) && arr.findIndex((q) => q.id === p.id) === i);
+      openSheet(`<div class="row between"><h2>Ajouter au planning</h2><button class="btn ghost small" data-close>Fermer</button></div>
+        <p class="mute">${esc(siteName(sid))} · ${esc(longDate(d))}. Une personne d'une autre boutique peut venir en renfort.</p>
+        <form id="df" class="list"><label class="f">Personne${peopleSelect({ name: "u", list: cand, first: sid, required: true })}</label>
+        <button class="btn">Continuer</button></form>`, (panel) => {
+        panel.querySelector("#df").onsubmit = (ev) => { ev.preventDefault(); const u = formData(ev.target).u; if (!u) return toast("Choisis une personne");
+          if (!rowsFor(sid).some((p) => p.id === u)) (state.extra[sid] ||= []).push(u);
+          shiftSheet(u, d, sid, dayShifts(sh, u, d)); };
+      });
+    },
     gapadd: (b) => {
       const sid = b.dataset.s, a = +b.dataset.a, e = +b.dataset.b;
       const free = rowsFor(sid).filter((p) => !absOn(p.id, d) && !dayShifts(sh, p.id, d).some((x) => { const [xa, xe] = tlSpan(x); return xa < e && a < xe; }));
@@ -1913,7 +1929,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-11.1"; // garder identique à version.json
+const APP_VERSION = "2026-12-11.2"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
