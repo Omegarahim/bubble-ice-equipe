@@ -1327,8 +1327,12 @@ const tlH = (m) => { m %= 1440; const h = Math.floor(m / 60), mm = m % 60; retur
 const tlHM = (m) => { m = ((m % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
 const staffLevel = (n) => (n <= 1 ? "l1" : n === 2 ? "l2" : n <= 4 ? "l3" : "l4");
 
-function planDay(main, { sh, list, rowsFor, others, sw, absOn, seg, pview, addrow }) {
+function planDay(main, { sh: sh0, list, rowsFor, others, sw, absOn, seg, pview, addrow }) {
   const d = state.planDay, dow = parseYmd(d).getDay();
+  // Modifications glissées pas encore validées : affichées (et comptées dans l'Effectif) mais enregistrées seulement sur « Valider ».
+  const pend = (state.tlPending ||= {});
+  const sh = sh0.map((x) => (pend[x.id] ? { ...x, debut: pend[x.id].debut, fin: pend[x.id].fin, pending: true } : x));
+  const nPend = sh.filter((x) => x.pending).length;
   const nav = (b) => { state.planDay = ymd(addDays(parseYmd(d), +b.dataset.n)); render(); };
   const canEdit = (x, sid) => !x.readonly && x.site_id === sid && (isBoss() || x.site_id === me.site_id);
   const ticks = [11, 14, 17, 20, 23, 26];
@@ -1336,6 +1340,9 @@ function planDay(main, { sh, list, rowsFor, others, sw, absOn, seg, pview, addro
     const here = sh.filter((x) => x.site_id === sid && x.work_date === d);
     const ppl = rowsFor(sid).sort((a, b) => { const fa = here.filter((x) => x.user_id === a.id).map((x) => tlSpan(x)[0]), fb = here.filter((x) => x.user_id === b.id).map((x) => tlSpan(x)[0]);
       return (fa.length ? 0 : 1) - (fb.length ? 0 : 1) || (fa.length && fb.length ? Math.min(...fa) - Math.min(...fb) : 0); });
+    // Ordre des lignes figé pour ce jour : une ligne ne saute pas de place quand on modifie un créneau.
+    const okey = `${sid}|${d}`, prev = ((state.tlOrder ||= {})[okey] || []).filter((id) => ppl.some((p) => p.id === id));
+    ppl.sort((a, b) => { const ia = prev.indexOf(a.id), ib = prev.indexOf(b.id); return ia < 0 || ib < 0 ? (ia < 0) - (ib < 0) : ia - ib; });
     // Effectif par quart d'heure.
     const h = horairesOf(sites.find((s) => s.id === sid)), open = tlMin(h.ouverture || "14:30"), closeT = h.fermeture?.[dow];
     const close = closeT ? tlMin(closeT) : null;
@@ -1360,10 +1367,11 @@ function planDay(main, { sh, list, rowsFor, others, sw, absOn, seg, pview, addro
     });
     // Lignes : seulement les personnes en poste ici ce jour-là ; « + Ajouter une personne » pour les autres.
     const working = ppl.filter((p) => here.some((x) => x.user_id === p.id));
+    state.tlOrder[okey] = [...prev, ...working.map((p) => p.id).filter((id) => !prev.includes(id))];
     const rows = working.map((p, i) => {
       const mine = dayShifts(sh, p.id, d), col = TL_COLORS[i % TL_COLORS.length], away = mine.filter((x) => x.site_id !== sid);
       const bars = mine.map((x) => { const [s0, e0] = tlSpan(x), left = tlPct(s0), w = Math.max(tlPct(e0) - left, 2), ed = canEdit(x, sid);
-        return `<div class="tl-bar${x.site_id !== sid ? " away" : ""}${ed ? " drag" : ""}" ${x.site_id === sid ? `style="left:${left}%;width:${w}%;background:${col}"` : `style="left:${left}%;width:${w}%"`}
+        return `<div class="tl-bar${x.site_id !== sid ? " away" : ""}${ed ? " drag" : ""}${x.pending ? " pend" : ""}" ${x.site_id === sid ? `style="left:${left}%;width:${w}%;background:${col}"` : `style="left:${left}%;width:${w}%"`}
           data-id="${x.id}" data-u="${p.id}" data-s="${sid}" title="${hm(x.debut)}–${hm(x.fin)} · ${esc(siteName(x.site_id))}">${ed ? `<span class="tl-h" data-h="l" aria-label="Changer le début"></span>` : ""}<span class="tl-lab">${tlH(s0)}–${tlH(e0)}</span>${ed ? `<span class="tl-h" data-h="r" aria-label="Changer la fin"></span>` : ""}</div>`; }).join("");
       return `<div class="tl-row"><div class="tl-name">${esc(p.prenom)}${away.length ? `<small>+ ${esc(siteName(away[0].site_id))}</small>` : ""}</div>
         <div class="tl-track"><button class="tl-empty" data-act="cell" data-u="${p.id}" data-d="${d}" data-s="${sid}" aria-label="Créneau de ${esc(p.prenom)}"></button>${bars}</div></div>`;
@@ -1385,9 +1393,18 @@ function planDay(main, { sh, list, rowsFor, others, sw, absOn, seg, pview, addro
       <button class="tl-date" data-act="dtoday" ${isToday ? "disabled" : ""}><b>${esc(shortDate(d))}</b><small>${isToday ? "aujourd'hui" : "↺ aujourd'hui"}</small></button>
       <button class="btn ghost small" data-act="dnav" data-n="1" aria-label="Jour suivant">→</button></div>${seg}</div>
     ${swapsManager(sw)}${parts.join("")}
-    <p class="tl-hint">Glisse un créneau pour le déplacer, ses poignées ▏▕ pour avancer le début ou la fin · touche-le pour le modifier · touche une ligne vide pour ajouter un autre créneau.</p>`;
+    ${nPend ? `<div class="tl-save"><span><b>${nPend} modification${nPend > 1 ? "s" : ""}</b> pas encore enregistrée${nPend > 1 ? "s" : ""}</span>
+      <div class="row"><button class="btn ghost small" data-act="tlcancel">Annuler</button><button class="btn small" data-act="tlsave">Valider la modification</button></div></div>` : ""}
+    <p class="tl-hint">Glisse un créneau pour le déplacer, ses poignées ▏▕ pour avancer le début ou la fin, puis « Valider la modification » · touche-le pour le modifier · touche une ligne vide pour ajouter un autre créneau.</p>`;
   actions(main, {
     pview, addrow, nav, dnav: nav, dtoday: () => { state.planDay = today(); render(); }, ...swapActions(),
+    tlcancel: () => { state.tlPending = {}; render(); toast("Modifications annulées"); },
+    tlsave: async (b) => { b.disabled = true;
+      const todo = sh.filter((x) => x.pending);
+      try { for (const x of todo) { await api.saveShift({ id: x.id, user_id: x.user_id, site_id: x.site_id, work_date: x.work_date, debut: hm(x.debut), fin: hm(x.fin), poste: x.poste || "" }); delete pend[x.id]; }
+        toast(todo.length > 1 ? "Modifications enregistrées" : `Créneau enregistré : ${tlH(tlSpan(todo[0])[0])}–${tlH(tlSpan(todo[0])[1])}`); }
+      catch (e) { toast(e.message || "Erreur"); }
+      render(); },
     cell: (b) => shiftSheet(b.dataset.u, b.dataset.d, b.dataset.s, dayShifts(sh, b.dataset.u, b.dataset.d)),
     // Ajouter une personne au planning du jour : toute l'équipe de la boutique + renforts possibles, puis la fiche créneau.
     dayadd: (b) => {
@@ -1437,13 +1454,13 @@ function planDay(main, { sh, list, rowsFor, others, sw, absOn, seg, pview, addro
     bar.onpointercancel = () => { x0 = null; render(); };
     bar.onpointerup = async () => {
       if (x0 === null) return; x0 = null;
-      if (!moved) return shiftSheet(bar.dataset.u, d, bar.dataset.s, dayShifts(sh, bar.dataset.u, d), canEdit(x, bar.dataset.s) ? x.id : null);
+      if (!moved) { delete pend[x.id]; return shiftSheet(bar.dataset.u, d, bar.dataset.s, dayShifts(sh, bar.dataset.u, d), canEdit(x, bar.dataset.s) ? x.id : null); }
       if (na === s0 && ne === e0) return render();
       const clash = dayShifts(sh, x.user_id, d).find((y) => y.id !== x.id && (([ya, ye]) => na < ye && ya < ne)(tlSpan(y)));
       if (clash) { toast(`Chevauche le créneau ${hm(clash.debut)}–${hm(clash.fin)} à ${siteName(clash.site_id)}`); return render(); }
       if (na < 360 || ne > 1440 + 360) { toast("Le créneau doit rester entre 6 h et 6 h du matin"); return render(); }
-      const what = mode === "m" ? "Créneau déplacé" : mode === "l" ? "Début modifié" : "Fin modifiée";
-      await run(() => api.saveShift({ id: x.id, user_id: x.user_id, site_id: x.site_id, work_date: x.work_date, debut: tlHM(na), fin: tlHM(ne), poste: x.poste || "" }), `${what} : ${tlH(na)}–${tlH(ne)}`).catch(() => {});
+      const orig = tlSpan(sh0.find((y) => y.id === x.id));
+      if (na === orig[0] && ne === orig[1]) delete pend[x.id]; else pend[x.id] = { debut: tlHM(na), fin: tlHM(ne) };
       render();
     };
   });
@@ -1936,7 +1953,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-11.3"; // garder identique à version.json
+const APP_VERSION = "2026-12-11.4"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
