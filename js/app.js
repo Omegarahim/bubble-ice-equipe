@@ -1218,7 +1218,11 @@ async function heuresMois(main, seg, nav) {
 }
 
 /* ---------------- Planning ---------------- */
+// Vue du planning pour patrons et responsables : « jour » (frise, par défaut sur téléphone) ou « semaine » (tableau).
+const planView = () => { try { const v = localStorage.getItem("bubble-plan-view"); if (v) return v; } catch {} return matchMedia("(max-width: 700px)").matches ? "jour" : "semaine"; };
+const setPlanView = (v) => { try { localStorage.setItem("bubble-plan-view", v); } catch {} };
 async function viewPlanning(main) {
+  if (isMgr() && planView() === "jour") { state.planDay ||= today(); state.week = mondayOf(parseYmd(state.planDay)); }
   const from = ymd(state.week), to = ymd(addDays(state.week, 6));
   const days = [...Array(7)].map((_, i) => ymd(addDays(state.week, i)));
   const head = `<div class="row between"><h1>Semaine du ${esc(numDate(from).slice(0, 5))}</h1>
@@ -1263,7 +1267,26 @@ async function viewPlanning(main) {
   const others = (sid) => [...people.filter((p) => p.actif && p.role !== "admin" && (isBoss() || p.role === "employe")), ...directory.filter((d) => !people.some((p) => p.id === d.id))]
     .filter((p) => !rowsFor(sid).some((r) => r.id === p.id));
   const sw = (await api.swaps().catch(() => [])).filter((w) => !site || w.site_id === site);
-  main.innerHTML = `${head}<p class="mute">Touchez une case pour ajouter ou modifier un créneau. Chaque employé ne voit que le sien.</p>
+  const seg = `<div class="seg plan-seg">${[["jour", "Jour"], ["semaine", "Semaine"]].map(([k, l]) => `<button data-act="pview" data-k="${k}" aria-pressed="${planView() === k}">${l}</button>`).join("")}</div>`;
+  const pview = (b) => { const k = b.dataset.k; setPlanView(k);
+    if (k === "jour") { const t = today(); state.planDay = t >= from && t <= to ? t : from; } else state.week = mondayOf(parseYmd(state.planDay || today()));
+    render(); };
+  const addrow = (b) => {
+      const sid = b.dataset.s, cand = others(sid);
+      openSheet(`<div class="row between"><h2>Ajouter au planning de ${esc(siteName(sid))}</h2><button class="btn ghost small" data-close>Fermer</button></div>
+        <p class="mute">Pour faire venir quelqu'un d'une autre boutique en renfort. Ses créneaux ici comptent pour ${esc(siteName(sid))}.</p>
+        <form id="xf" class="list"><label class="f">Personne${peopleSelect({ name: "u", list: cand, first: sid, required: true, placeholder: "Choisir…" })}</label>
+        <button class="btn">Ajouter la ligne</button></form>`, (panel) => {
+        panel.querySelector("#xf").onsubmit = (e) => {
+          e.preventDefault();
+          const u = formData(e.target).u; if (!u) return toast("Choisis une personne");
+          (state.extra[sid] ||= []).push(u);
+          closeSheet(); render(); toast(planView() === "jour" ? "Ligne ajoutée : touche sa ligne pour lui donner un créneau" : "Ligne ajoutée : touche une case pour lui donner un créneau");
+        };
+      });
+    };
+  if (planView() === "jour") return planDay(main, { sh, list, rowsFor, others, sw, absOn, seg, pview, addrow });
+  main.innerHTML = `${head}${seg}<p class="mute">Touchez une case pour ajouter ou modifier un créneau. Chaque employé ne voit que le sien.</p>
     ${swapsManager(sw)}
     ${list.map((sid) => { const ppl = rowsFor(sid);
       return `<section class="list"><div class="row between"><h2>${esc(siteName(sid))}</h2><div class="row">
@@ -1280,19 +1303,7 @@ async function viewPlanning(main) {
   actions(main, {
     wk, ...swapActions(),
     cell: (b) => shiftSheet(b.dataset.u, b.dataset.d, b.dataset.s, dayShifts(sh, b.dataset.u, b.dataset.d)),
-    addrow: (b) => {
-      const sid = b.dataset.s, cand = others(sid);
-      openSheet(`<div class="row between"><h2>Ajouter au planning de ${esc(siteName(sid))}</h2><button class="btn ghost small" data-close>Fermer</button></div>
-        <p class="mute">Pour faire venir quelqu'un d'une autre boutique en renfort. Ses créneaux ici comptent pour ${esc(siteName(sid))}.</p>
-        <form id="xf" class="list"><label class="f">Personne${peopleSelect({ name: "u", list: cand, first: sid, required: true, placeholder: "Choisir…" })}</label>
-        <button class="btn">Ajouter la ligne</button></form>`, (panel) => {
-        panel.querySelector("#xf").onsubmit = (e) => {
-          e.preventDefault();
-          (state.extra[sid] ||= []).push(formData(e.target).u);
-          closeSheet(); render(); toast("Ligne ajoutée : touche une case pour lui donner un créneau");
-        };
-      });
-    },
+    pview, addrow,
     copyweek: async (b) => {
       const prev = await api.shifts(b.dataset.s, ymd(addDays(state.week, -7)), ymd(addDays(state.week, -1)));
       let n = 0;
@@ -1303,6 +1314,115 @@ async function viewPlanning(main) {
       }
       toast(`${n} créneau(x) recopié(s)`); render();
     },
+  });
+}
+
+/* Planning « Jour » : une frise par personne de 11 h à 2 h, la ligne Effectif et les trous signalés. */
+const TL_A = 11 * 60, TL_B = 26 * 60, TL_W = TL_B - TL_A; // 11 h → 2 h du matin
+const TL_COLORS = ["#f77f00", "#7b61ff", "#00b894", "#e2336b", "#0984e3", "#b8860b", "#d63384", "#6c5ce7", "#00a3a3", "#c0392b"];
+const tlMin = (t) => { const m = +hm(t).slice(0, 2) * 60 + +hm(t).slice(3); return m < 360 ? m + 1440 : m; }; // avant 6 h = nuit
+const tlSpan = (x) => { const a = tlMin(x.debut); let e = tlMin(x.fin); if (e <= a) e += 1440; return [a, e]; };
+const tlPct = (m) => (Math.max(0, Math.min(TL_W, m - TL_A)) / TL_W) * 100;
+const tlH = (m) => { m %= 1440; const h = Math.floor(m / 60), mm = m % 60; return `${h}h${mm ? String(mm).padStart(2, "0") : ""}`; };
+const tlHM = (m) => { m = ((m % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+const staffLevel = (n) => (n <= 1 ? "l1" : n === 2 ? "l2" : n <= 4 ? "l3" : "l4");
+
+function planDay(main, { sh, list, rowsFor, sw, absOn, seg, pview, addrow }) {
+  const d = state.planDay, dow = parseYmd(d).getDay();
+  const nav = (b) => { state.planDay = ymd(addDays(parseYmd(d), +b.dataset.n)); render(); };
+  const canEdit = (x, sid) => !x.readonly && x.site_id === sid && (isBoss() || x.site_id === me.site_id);
+  const ticks = [11, 14, 17, 20, 23, 26];
+  const parts = list.map((sid) => {
+    const here = sh.filter((x) => x.site_id === sid && x.work_date === d);
+    const ppl = rowsFor(sid).sort((a, b) => { const fa = here.filter((x) => x.user_id === a.id).map((x) => tlSpan(x)[0]), fb = here.filter((x) => x.user_id === b.id).map((x) => tlSpan(x)[0]);
+      return (fa.length ? 0 : 1) - (fb.length ? 0 : 1) || (fa.length && fb.length ? Math.min(...fa) - Math.min(...fb) : 0); });
+    // Effectif par quart d'heure.
+    const h = horairesOf(sites.find((s) => s.id === sid)), open = tlMin(h.ouverture || "14:30"), closeT = h.fermeture?.[dow];
+    const close = closeT ? tlMin(closeT) : null;
+    const slots = [];
+    for (let m = TL_A; m < TL_B; m += 15) {
+      const who = here.filter((x) => { const [a, e] = tlSpan(x); return a <= m && e >= m + 15; }).map((x) => x.user_id);
+      slots.push({ m, who: [...new Set(who)], opened: close !== null && m >= open && m + 15 <= close });
+    }
+    // Trous : 30 min ou plus, boutique ouverte, 1 personne ou moins.
+    const gaps = [];
+    for (const s of slots) {
+      const low = s.opened && s.who.length <= 1, last = gaps[gaps.length - 1];
+      if (low && last && last.end === s.m && last.who.join() === s.who.join()) last.end = s.m + 15;
+      else if (low) gaps.push({ start: s.m, end: s.m + 15, who: s.who });
+    }
+    const alerts = gaps.filter((g) => g.end - g.start >= 30).map((g) => {
+      const name = g.who.length ? `${esc(person(g.who[0])?.prenom || "—")} seul·e` : "Personne";
+      const from = g.start === open ? `À l'ouverture (${tlH(open)})` : g.start >= 1440 ? "Après minuit" : `À partir de ${tlH(g.start)}`;
+      const until = g.end === close ? `jusqu'à la fermeture (${tlH(close)})` : `jusqu'à ${tlH(g.end)}`;
+      return `<div class="tl-alert"><p><b>${from} : ${name} ${until}</b></p>
+        <button class="btn small" data-act="gapadd" data-s="${sid}" data-a="${g.start}" data-b="${g.end}">+ Ajouter</button></div>`;
+    });
+    const rows = ppl.map((p, i) => {
+      const mine = dayShifts(sh, p.id, d), a = absOn(p.id, d), col = TL_COLORS[i % TL_COLORS.length];
+      const bars = mine.map((x) => { const [s0, e0] = tlSpan(x), left = tlPct(s0), w = Math.max(tlPct(e0) - left, 2), ed = canEdit(x, sid);
+        return `<div class="tl-bar${x.site_id !== sid ? " away" : ""}${ed ? " drag" : ""}" ${x.site_id === sid ? `style="left:${left}%;width:${w}%;background:${col}"` : `style="left:${left}%;width:${w}%"`}
+          data-id="${x.id}" data-u="${p.id}" data-s="${sid}" title="${hm(x.debut)}–${hm(x.fin)} · ${esc(siteName(x.site_id))}">${x.site_id !== sid ? esc(siteName(x.site_id)) + " " : ""}${tlH(s0)}–${tlH(e0)}</div>`; }).join("");
+      return `<div class="tl-row"><div class="tl-name">${esc(p.prenom)}${p.site_id !== sid && p.role !== "patron" ? `<small>${esc(siteName(p.site_id))}</small>` : ""}${a ? `<small class="tl-abs">${esc(ABT[a.type])}</small>` : ""}</div>
+        <div class="tl-track">${a ? "" : `<button class="tl-empty" data-act="cell" data-u="${p.id}" data-d="${d}" data-s="${sid}" aria-label="Créneau de ${esc(p.prenom)}"></button>`}${bars}</div></div>`;
+    }).join("");
+    const eff = slots.map((s) => `<i class="${s.who.length ? staffLevel(s.who.length) : s.opened ? "l1" : ""}" title="${tlH(s.m)} : ${s.who.length} pers."></i>`).join("");
+    return `<section class="list tl"><div class="row between"><h2>${esc(siteName(sid))}</h2>
+        <button class="btn mint small" data-act="addrow" data-s="${sid}">+ Ajouter une personne</button></div>
+      <div class="tl-grid">
+        <div class="tl-row tl-head"><div class="tl-name"></div><div class="tl-track">${ticks.map((t) => `<span style="left:${tlPct(t * 60)}%">${t % 24}h</span>`).join("")}</div></div>
+        ${rows}
+        <div class="tl-row tl-eff"><div class="tl-name">Effectif</div><div class="tl-track"><div class="tl-effbar">${eff}</div></div></div>
+      </div>
+      <div class="tl-legend"><span><i class="l1"></i>1 pers. ou moins</span><span><i class="l2"></i>2</span><span><i class="l3"></i>3–4</span><span><i class="l4"></i>5+</span></div>
+      ${close === null ? `<p class="mute">Horaires de fermeture inconnus pour ce jour : pas d'alerte d'effectif.</p>` : alerts.join("") || `<p class="mute">✓ Au moins 2 personnes pendant toute l'ouverture (${tlH(open)} – ${tlH(close)}).</p>`}</section>`;
+  });
+  main.innerHTML = `<div class="row between"><h1>Planning</h1>${seg}</div>
+    <div class="row between tl-nav"><button class="btn ghost small" data-act="dnav" data-n="-1" aria-label="Jour précédent">←</button>
+      <b>${esc(longDate(d))}</b><button class="btn ghost small" data-act="dnav" data-n="1" aria-label="Jour suivant">→</button></div>
+    ${d !== today() ? `<div class="row" style="justify-content:center"><button class="btn ghost small" data-act="dtoday">Aujourd'hui</button></div>` : ""}
+    ${swapsManager(sw)}${parts.join("")}
+    <p class="mute">Glisse un créneau pour le déplacer, touche-le pour le modifier, touche une ligne vide pour en ajouter un.</p>`;
+  actions(main, {
+    pview, addrow, nav, dnav: nav, dtoday: () => { state.planDay = today(); render(); }, ...swapActions(),
+    cell: (b) => shiftSheet(b.dataset.u, b.dataset.d, b.dataset.s, dayShifts(sh, b.dataset.u, b.dataset.d)),
+    gapadd: (b) => {
+      const sid = b.dataset.s, a = +b.dataset.a, e = +b.dataset.b;
+      const free = rowsFor(sid).filter((p) => !absOn(p.id, d) && !dayShifts(sh, p.id, d).some((x) => { const [xa, xe] = tlSpan(x); return xa < e && a < xe; }));
+      openSheet(`<div class="row between"><h2>Renfort de ${tlH(a)} à ${tlH(e)}</h2><button class="btn ghost small" data-close>Fermer</button></div>
+        <p class="mute">${esc(siteName(sid))} · ${esc(longDate(d))}. Choisis la personne : tu pourras ajuster l'horaire juste après.</p>
+        <form id="gf" class="list"><label class="f">Personne${peopleSelect({ name: "u", list: free.length ? free : rowsFor(sid), first: sid, required: true })}</label>
+        <button class="btn">Continuer</button></form>`, (panel) => {
+        panel.querySelector("#gf").onsubmit = (ev) => { ev.preventDefault(); const u = formData(ev.target).u; if (!u) return toast("Choisis une personne");
+          if (!rowsFor(sid).some((p) => p.id === u)) (state.extra[sid] ||= []).push(u);
+          shiftSheet(u, d, sid, dayShifts(sh, u, d), null, { debut: tlHM(a), fin: tlHM(e) }); };
+      });
+    },
+  });
+  // Glisser une barre : déplace le créneau par pas de 15 min. Un simple toucher ouvre la fiche.
+  main.querySelectorAll(".tl-bar").forEach((bar) => {
+    let x0 = null, moved = false, w = 1, delta = 0;
+    bar.onpointerdown = (e) => { if (e.button > 0) return; x0 = e.clientX; moved = false; delta = 0; w = bar.parentElement.getBoundingClientRect().width; if (bar.classList.contains("drag")) bar.setPointerCapture(e.pointerId); };
+    bar.onpointermove = (e) => {
+      if (x0 === null || !bar.classList.contains("drag")) return;
+      const dx = e.clientX - x0; if (Math.abs(dx) > 8) moved = true; if (!moved) return;
+      delta = Math.round((dx / w) * TL_W / 15) * 15;
+      bar.style.transform = `translateX(${(delta / TL_W) * w}px)`; bar.classList.add("moving");
+      const x = sh.find((y) => y.id === bar.dataset.id), [s0, e0] = tlSpan(x); bar.textContent = `${tlH(s0 + delta)}–${tlH(e0 + delta)}`;
+    };
+    bar.onpointercancel = () => { x0 = null; bar.style.transform = ""; bar.classList.remove("moving"); };
+    bar.onpointerup = async () => {
+      if (x0 === null) return; x0 = null;
+      const x = sh.find((y) => y.id === bar.dataset.id);
+      if (!moved) return shiftSheet(bar.dataset.u, d, bar.dataset.s, dayShifts(sh, bar.dataset.u, d), canEdit(x, bar.dataset.s) ? x.id : null);
+      if (!delta) { bar.style.transform = ""; bar.classList.remove("moving"); return; }
+      const [s0, e0] = tlSpan(x), a = s0 + delta, e = e0 + delta;
+      const clash = dayShifts(sh, x.user_id, d).find((y) => y.id !== x.id && (([ya, ye]) => a < ye && ya < e)(tlSpan(y)));
+      if (clash) { toast(`Chevauche le créneau ${hm(clash.debut)}–${hm(clash.fin)} à ${siteName(clash.site_id)}`); return render(); }
+      if (a < 360 || e > 1440 + 360) { toast("Le créneau doit rester entre 6 h et 6 h du matin"); return render(); }
+      await run(() => api.saveShift({ id: x.id, user_id: x.user_id, site_id: x.site_id, work_date: x.work_date, debut: tlHM(a), fin: tlHM(e), poste: x.poste || "" }), `Créneau déplacé : ${tlH(a)}–${tlH(e)}`).catch(() => {});
+      render();
+    };
   });
 }
 
@@ -1360,7 +1480,7 @@ const dayShifts = (sh, uid, d) => sh.filter((x) => x.user_id === uid && x.work_d
 // Minutes de début et de fin d'un créneau (une fin à minuit ou après passe au lendemain).
 const span = (x) => { const m = (t) => +hm(t).slice(0, 2) * 60 + +hm(t).slice(3); const a = m(x.debut); let e = m(x.fin); if (e <= a) e += 1440; return [a, e]; };
 
-function shiftSheet(uid, d, sid, list, editId = null) {
+function shiftSheet(uid, d, sid, list, editId = null, pre = null) {
   const p = person(uid);
   const cur = list.find((x) => x.id === editId);
   openSheet(`<div class="row between"><h2>${esc(p.prenom)} · ${esc(shortDate(d))}</h2><button class="btn ghost small" data-close>Fermer</button></div>
@@ -1370,8 +1490,8 @@ function shiftSheet(uid, d, sid, list, editId = null) {
     <form id="sf" class="list">
       <label class="f">Boutique<select name="site_id">${sites.filter((x) => isMgr() && (isBoss() || x.id === me.site_id)).map((x) => `<option value="${x.id}" ${x.id === (cur?.site_id || sid) ? "selected" : ""}>${esc(siteName(x.id))}</option>`).join("")}</select></label>
       <div class="chips">${SLOTS.map(([a, c]) => `<button type="button" class="chip add" data-slot="${a}|${c}">${a}–${c}</button>`).join("")}</div>
-      <div class="grid2"><label class="f">Début<input type="time" name="debut" value="${hm(cur?.debut) || "11:00"}" required></label>
-      <label class="f">Fin<input type="time" name="fin" value="${hm(cur?.fin) || "17:00"}" required></label></div>
+      <div class="grid2"><label class="f">Début<input type="time" name="debut" value="${hm(cur?.debut) || pre?.debut || "11:00"}" required></label>
+      <label class="f">Fin<input type="time" name="fin" value="${hm(cur?.fin) || pre?.fin || "17:00"}" required></label></div>
       <label class="f">Poste<input name="poste" value="${esc(cur?.poste || "")}" placeholder="ex. Comptoir, Préparation"></label>
       <div class="row"><button class="btn">${cur ? "Enregistrer" : "Ajouter ce créneau"}</button>${cur ? `<button type="button" class="btn ghost" data-new>Annuler la modification</button>` : ""}</div>
     </form>`, (panel) => {
@@ -1793,7 +1913,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-10.5"; // garder identique à version.json
+const APP_VERSION = "2026-12-11.1"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
