@@ -494,15 +494,27 @@ const pushCut = { get: () => { try { return localStorage.getItem("bubble-push-of
 function b64u(s) { const p = "=".repeat((4 - (s.length % 4)) % 4); const r = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(r, (c) => c.charCodeAt(0)); }
 async function swReady() { return Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error("Ouvre l'appli depuis son adresse pour activer les notifications")), 8000))]); }
 // Au démarrage : si les notifications sont déjà autorisées, on relie ce téléphone à la personne connectée.
+// Dit au serveur ce que ce téléphone permet (patrons : raison affichée dans Équipe quand les notifs ne sont pas actives).
+function pushReport(etat) { if (!api.demo) api.pushEtat(etat).catch(() => {}); }
+function pushLocalState() {
+  if (pushCut.get()) return "coupe";
+  if (isIOS && !standalone()) return "safari";
+  if (!pushSupported()) return "non_supporte";
+  if (Notification.permission === "denied") return "refuse";
+  if (Notification.permission !== "granted") return "pas_demande";
+  return null;
+}
 async function pushRefresh() {
-  if (api.demo || !pushSupported() || Notification.permission !== "granted" || pushCut.get()) return;
+  if (api.demo) return;
+  const etat = pushLocalState();
+  if (etat) return pushReport(etat);
   try {
     const reg = await swReady();
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(await api.pushKey()) });
-    await api.savePush(sub.toJSON()); pushOn = true;
+    await api.savePush(sub.toJSON()); pushOn = true; pushReport("actif");
     document.querySelectorAll("[data-pushcard]").forEach((x) => x.remove());
-  } catch {}
+  } catch { pushReport("erreur"); }
 }
 async function enablePush() {
   if (api.demo) return toast("Les notifications marchent dans la vraie appli, pas dans la démo");
@@ -515,7 +527,7 @@ async function enablePush() {
     const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(await api.pushKey()) });
     await api.savePush(sub.toJSON());
   }, "Notifications activées");
-  pushCut.set(false);
+  pushCut.set(false); pushReport("actif");
   pushOn = true; render();
 }
 // À la déconnexion : ce téléphone ne reçoit plus les notifications de cette personne.
@@ -608,7 +620,7 @@ function settingsSheet() {
       p.querySelectorAll("[data-theme-set]").forEach((x) => x.setAttribute("aria-pressed", x === b));
     }));
     p.querySelector("[data-pushon]")?.addEventListener("click", async () => { closeSheet(); await enablePush(); settingsSheet(); });
-    p.querySelector("[data-pushoff]")?.addEventListener("click", async () => { await pushOff(); pushOn = false; pushCut.set(true); closeSheet(); toast("Notifications coupées sur ce téléphone"); render(); });
+    p.querySelector("[data-pushoff]")?.addEventListener("click", async () => { await pushOff(); pushOn = false; pushCut.set(true); pushReport("coupe"); closeSheet(); toast("Notifications coupées sur ce téléphone"); render(); });
     p.querySelector("[data-admin]")?.addEventListener("click", async () => {
       const a = (await api.contacts().catch(() => [])).find((c) => c.role === "admin");
       if (!a) return toast("Le compte administrateur n'est pas encore créé");
@@ -1870,7 +1882,11 @@ function answerSheet(r) {
 async function viewEquipe(main) {
   people = await api.people(null);
   // Qui a activé les notifications (demande de Noufel via le Copilote #9) : visible patrons + admin seulement.
-  const notif = isBoss() ? new Set((await api.notifActives().catch(() => [])).map((x) => x.user_id)) : null;
+  const etats = isBoss() ? new Map((await api.notifEtats().catch(() => [])).map((x) => [x.user_id, x])) : null;
+  const notif = etats ? new Set([...etats.values()].filter((x) => x.appareils > 0).map((x) => x.user_id)) : null;
+  // Raison donnée par le téléphone de la personne à sa dernière ouverture de l'appli.
+  const POURQUOI = { safari: "ouvre l'appli dans Safari, pas depuis l'icône de l'écran d'accueil", refuse: "notifications bloquées dans les réglages du téléphone", pas_demande: "n'a pas encore touché « Activer les notifications »", coupe: "les a coupées dans Paramètres", non_supporte: "téléphone ou navigateur trop ancien", erreur: "l'activation a échoué, la refaire depuis l'Accueil", actif: "téléphone d'origine plus relié, réactiver depuis l'Accueil" };
+  const notifTag = (p) => { if (notif.has(p.id)) return tag(["🔔 Notifs activées", "ok"]); const e = etats.get(p.id); const why = e?.etat ? POURQUOI[e.etat] : "ne s'est pas reconnecté·e depuis la mise à jour"; return tag(["🔕 Notifs non activées", "wait"]) + (why ? ` <span class="mute">(${esc(why)})</span>` : ""); };
   const site = curSite();
   const list = site ? [site] : sites.map((s) => s.id);
   const order = { patron: 0, responsable: 1, employe: 2 };
@@ -1881,7 +1897,7 @@ async function viewEquipe(main) {
       return `<section class="list"><h2>${esc(siteName(sid))} <span class="mute">· ${ppl.filter((p) => p.actif && p.role === "employe").length} employé·e·s${notif ? ` · 🔔 ${ppl.filter((p) => p.actif && notif.has(p.id)).length}/${ppl.filter((p) => p.actif).length} notifs activées` : ""}</span></h2>
       <table class="data stack"><thead><tr><th>Nom</th><th>Rôle</th><th>Code</th><th></th></tr></thead><tbody>
       ${ppl.map((p) => { const can = p.id !== me.id && (isBoss() || p.role === "employe");
-        return `<tr><td><b>${esc(p.prenom)} ${esc(p.nom)}</b>${p.actif ? "" : " " + tag(["Désactivé", "no"])}${notif && p.actif ? " " + tag(notif.has(p.id) ? ["🔔 Notifs activées", "ok"] : ["🔕 Notifs non activées", "wait"]) : ""}</td><td>${esc(ROLE[p.role])}</td><td><code>${esc(p.code)}</code></td>
+        return `<tr><td><b>${esc(p.prenom)} ${esc(p.nom)}</b>${p.actif ? "" : " " + tag(["Désactivé", "no"])}${notif && p.actif ? " " + notifTag(p) : ""}</td><td>${esc(ROLE[p.role])}</td><td><code>${esc(p.code)}</code></td>
         <td>${can ? `<div class="row"><button class="btn ghost small" data-act="pin" data-id="${p.id}">Nouveau PIN</button>
           <button class="btn ${p.actif ? "danger" : "mint"} small" data-act="act" data-id="${p.id}" data-v="${p.actif ? 0 : 1}">${p.actif ? "Désactiver" : "Réactiver"}</button>
           <button class="btn ghost small" data-act="del" data-id="${p.id}">Supprimer</button></div>` : ""}</td></tr>`; }).join("")}
@@ -2005,7 +2021,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-12.1"; // garder identique à version.json
+const APP_VERSION = "2026-12-12.2"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
