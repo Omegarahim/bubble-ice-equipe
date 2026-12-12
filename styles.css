@@ -299,3 +299,20 @@ section.tl{display:grid;gap:6px;margin-top:10px}
 @media (min-width:900px){.tl-save{bottom:12px}}
 /* Frise : jamais de sélection de texte ni de menu Copier/Coller (iOS) en touchant ou glissant */
 section.tl,.tl-save{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+/* Alerte « notifications pas activées » */
+.notif-alert{z-index:45}
+.na-card{text-align:left;gap:8px;padding:14px 16px}
+.na-p1{gap:8px}
+.na-p1 .tuto-nav{margin-top:0}
+.na-head{display:grid;justify-items:center;gap:4px;text-align:center;padding:0 0 8px;border-bottom:1px solid light-dark(#f2d24b,#7a6a1c)}
+.na-warn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:light-dark(#ffe066,#6b5a12);color:light-dark(#3d3200,#ffe066)}
+.notif-alert .na-head h2{margin:0;font-size:clamp(24px,7vw,32px);font-weight:800;text-transform:uppercase;letter-spacing:.02em;color:inherit}
+.na-text{display:grid;gap:6px}
+.notif-alert .na-text p{font-size:14.5px;line-height:1.36;color:inherit}
+.na-sign{font-weight:800}
+.na-os{justify-content:center}
+.na-steps{list-style:none;margin:0;padding:0;display:grid;gap:8px;text-align:left}
+.na-steps li{display:grid;grid-template-columns:26px 34px 1fr;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px 10px;font-size:14.5px;line-height:1.35}
+.na-num{width:26px;height:26px;border-radius:50%;background:var(--brand);color:#fff;display:grid;place-items:center;font-weight:800;font-size:14px}
+.na-ic{width:34px;height:34px;border-radius:10px;background:var(--mint);display:grid;place-items:center;font-size:19px;color:var(--mint-ink)}
+.notif-alert .seg button{min-height:38px;padding:5px 14px}

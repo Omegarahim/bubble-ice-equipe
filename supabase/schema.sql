@@ -1352,3 +1352,13 @@ create trigger copilote_reveil after insert on public.copilote for each row exec
 
 -- v2026-12-08.16 (demande Rahim) : actualités « patrons seulement » (compte Admin), réponse possible des patrons.
 -- news.cible 'equipe' | 'patrons' ; policies news_read/insert/update/remove modifiées ; push_on_news envoie aux patrons si cible = 'patrons'.
+
+-- Alerte « notifications pas activées » (demande Rahim, 2026-12-12) : l'écran s'affiche à chaque ouverture
+-- tant que le téléphone n'est pas abonné ; alerte_notif_apercu = le montrer une fois quand même (aperçu).
+alter table public.profiles add column if not exists alerte_notif_apercu boolean not null default false;
+create or replace function public.alerte_notif_vue() returns void
+language sql security definer set search_path = public as $$
+  update profiles set alerte_notif_apercu = false where id = auth.uid();
+$$;
+revoke execute on function public.alerte_notif_vue() from public, anon;
+grant execute on function public.alerte_notif_vue() to authenticated;

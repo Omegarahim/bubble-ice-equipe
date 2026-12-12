@@ -142,14 +142,22 @@ async function start() {
   if (isMgr()) [people, directory] = await Promise.all([api.people(null), api.directory()]);
   api.onNotify(async () => { await refreshBadges(); toast("Nouveau message"); if (view === "messages") render(); });
   renderShell();
-  pushRefresh();
+  pushChecked = pushRefresh();
   window.addEventListener("hashchange", route);
   await openFromNotification();
   await maybeSurprise();
-  if (!isAdmin() && !(await api.tutoSeen())) openTuto(true);
+  const tutoNow = !isAdmin() && !(await api.tutoSeen());
+  if (tutoNow) openTuto(true);
   route();
+  if (!tutoNow) maybeNotifAlert();
   setInterval(kickCheck, 30 * 1000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { kickCheck(); maybeSurprise(); } });
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+    kickCheck(); maybeSurprise();
+    // Appli rouverte après 10 min en arrière-plan = nouvelle ouverture (iPhone ne relance pas toujours l'appli).
+    if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000) maybeNotifAlert();
+  });
 }
 
 // Vidéo surprise : profiles.surprise = adresse d'une vidéo, jouée une seule fois puis effacée.
@@ -546,6 +554,84 @@ function pushCard() {
   const denied = pushSupported() && Notification.permission === "denied" ? `<p class="mute">Elles sont bloquées sur ce téléphone : autorise-les dans Réglages → Notifications.</p>` : "";
   return `<section class="card" data-pushcard><h3>Recevoir les notifications</h3><p>Sois prévenu·e sur ton téléphone, même appli fermée : ${what}.</p>${ios}${denied}
     <button class="btn" data-act="notif">Activer les notifications</button></section>`;
+}
+
+/* ---------------- Alerte « notifications pas activées » (demande Rahim, 2026-12-12) ---------------- */
+// Plein écran à CHAQUE ouverture tant que ce téléphone ne reçoit pas les notifications.
+// profiles.alerte_notif_apercu = la montrer une fois quand même (aperçu pour Rahim / Noufel).
+let pushChecked = null, alertOpen = false;
+async function maybeNotifAlert() {
+  if (alertOpen || !me || api.demo) return;
+  await (pushChecked ||= pushRefresh());
+  let apercu = false;
+  try { apercu = await api.notifAlertPreview(); } catch {}
+  if (pushOn && !apercu) return;
+  if (apercu) { try { await api.markNotifAlertPreview(); } catch {} }
+  openNotifAlert();
+}
+const SHARE_IC = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>`;
+const ADD_IC = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg>`;
+const DOTS_IC = `<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>`;
+const BELL_IC = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>`;
+const WARN_IC = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>`;
+const NA_STEPS = {
+  ios: [
+    ["🧭", "Ouvrez l'adresse de l'appli dans <b>Safari</b> (pas Chrome, ni depuis WhatsApp ou Instagram)."],
+    [SHARE_IC, "Touchez le bouton <b>Partager</b> (carré avec une flèche), en bas de l'écran. Absent ? Touchez d'abord <b>•••</b>."],
+    [ADD_IC, "Touchez <b>« Sur l'écran d'accueil »</b>, puis <b>Ajouter</b>."],
+    ["🍦", "Fermez Safari et ouvrez l'appli avec la nouvelle icône <b>Bubble Ice</b>."],
+    [BELL_IC, "Sur l'Accueil, touchez <b>« Activer les notifications »</b>, puis <b>Autoriser</b>."],
+  ],
+  android: [
+    ["🌐", "Ouvrez l'adresse de l'appli dans <b>Chrome</b>."],
+    [DOTS_IC, "Touchez le menu <b>⋮</b> (3 points) en haut à droite."],
+    [ADD_IC, "Touchez <b>« Ajouter à l'écran d'accueil »</b> (ou <b>« Installer l'appli »</b>), puis <b>Installer</b>."],
+    ["🍦", "Ouvrez l'appli avec la nouvelle icône <b>Bubble Ice</b>."],
+    [BELL_IC, "Sur l'Accueil, touchez <b>« Activer les notifications »</b>, puis <b>Autoriser</b>."],
+  ],
+};
+function openNotifAlert() {
+  alertOpen = true;
+  let page = 0, os = isIOS ? "ios" : "android";
+  const box = document.createElement("div");
+  box.className = "tuto notif-alert"; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-label", "À lire attentivement");
+  document.body.appendChild(box);
+  const done = () => { box.remove(); alertOpen = false; };
+  const canEnable = () => !pushOn && pushSupported() && !(isIOS && !standalone()) && Notification.permission !== "denied";
+  const draw = () => {
+    const dots = `<div class="tuto-dots" aria-hidden="true">${[0, 1].map((k) => `<span class="${k === page ? "on" : ""}"></span>`).join("")}</div>`;
+    const enable = canEnable() ? `<button class="btn mint" data-on>Activer les notifications</button>` : "";
+    box.innerHTML = page === 0 ? `<div class="tuto-card na-p1">
+      <section class="card news na-card">
+      <div class="na-head"><span class="na-warn">${WARN_IC}</span><h2>À lire attentivement</h2></div>
+      <div class="na-text">
+        <p>Bonjour,</p>
+        <p>Nous vous rappelons qu'il est <b>primordial d'activer les notifications</b> pour être au fait des modifications qui pourraient être effectuées ainsi que pour toute autre communication ou demande.</p>
+        <p>Un bouton <b>« Activer les notifications »</b> est présent sur votre page d'accueil : vous pouvez cliquer dessus pour les activer.</p>
+        <p>Pour ce faire, il est <b>obligatoire d'ajouter l'application à son écran d'accueil</b> (tutoriel à la page suivante).</p>
+        <p>Si vous rencontrez un problème lors de l'activation des notifications, nous vous invitons à nous contacter dès que possible pour pouvoir vous aider à résoudre la situation au plus vite.</p>
+        <p>Merci d'avance pour votre coopération,</p>
+        <p class="na-sign">Bubble Ice.</p>
+      </div></section>
+      ${dots}
+      <div class="tuto-nav"><span></span><button class="btn" data-next>Voir le tutoriel</button></div></div>`
+    : `<div class="tuto-card">
+      <div class="tuto-top"><span class="mute">2 / 2</span><span></span></div>
+      <h2>Ajouter l'appli à l'écran d'accueil</h2>
+      <div class="seg na-os" role="group" aria-label="Téléphone">
+        <button data-os="ios" class="${os === "ios" ? "on" : ""}" aria-pressed="${os === "ios"}">📱 iPhone</button>
+        <button data-os="android" class="${os === "android" ? "on" : ""}" aria-pressed="${os === "android"}">🤖 Android</button></div>
+      <ol class="na-steps">${NA_STEPS[os].map(([ic, t], k) => `<li><span class="na-num">${k + 1}</span><span class="na-ic">${ic}</span><span>${t}</span></li>`).join("")}</ol>
+      ${enable}
+      ${dots}
+      <div class="tuto-nav"><button class="btn ghost" data-prev>Précédent</button><button class="btn" data-close>J'ai compris</button></div></div>`;
+    box.querySelector("[data-next]")?.addEventListener("click", () => { page = 1; draw(); box.scrollTop = 0; });
+    box.querySelector("[data-prev]")?.addEventListener("click", () => { page = 0; draw(); box.scrollTop = 0; });
+    box.querySelector("[data-close]")?.addEventListener("click", done);
+    box.querySelectorAll("[data-os]").forEach((b) => b.addEventListener("click", () => { os = b.dataset.os; draw(); }));
+    box.querySelector("[data-on]")?.addEventListener("click", async () => { await enablePush(); if (pushOn) done(); else draw(); });
+  };
+  draw();
 }
 
 /* ---------------- Tutoriel de prise en main ---------------- */
@@ -2021,7 +2107,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-12.2"; // garder identique à version.json
+const APP_VERSION = "2026-12-12.3"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

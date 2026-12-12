@@ -107,6 +107,8 @@ export class DemoApi {
   async removePush() {}
   async notifEtats() { this.guard(["patron", "admin"].includes(this.me.role)); return this.db.people.map((p, i) => ({ user_id: p.id, appareils: p.actif && i % 3 !== 2 ? 1 : 0, etat: i % 3 === 2 ? "safari" : "actif", etat_at: new Date().toISOString() })); }
   async pushEtat() {}
+  async notifAlertPreview() { return false; }
+  async markNotifAlertPreview() {}
   async notifActives() { this.guard(["patron", "admin"].includes(this.me.role)); return this.db.people.filter((p, i) => p.actif && i % 3 !== 2).map((p) => ({ user_id: p.id, depuis: new Date().toISOString(), appareils: 1 })); }
   onNotify(cb) { this.listeners.push(cb); }
   notify() { this.listeners.forEach((f) => f()); }

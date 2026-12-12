@@ -82,6 +82,8 @@ class SupabaseApi {
   async directory() { return ok(await this.sb.rpc("staff_directory")); }
   async notifActives() { return ok(await this.sb.rpc("notif_actives")); }
   async notifEtats() { return ok(await this.sb.rpc("notif_etats")); }
+  async notifAlertPreview() { const { data } = await this.sb.from("profiles").select("alerte_notif_apercu").eq("id", this.me.id).maybeSingle(); return !!data?.alerte_notif_apercu; }
+  async markNotifAlertPreview() { ok(await this.sb.rpc("alerte_notif_vue")); }
   async pushEtat(etat) { ok(await this.sb.rpc("push_etat", { p: etat })); }
   async busy(ids, from, to) { return ok(await this.sb.rpc("busy_slots", { p_users: ids, p_from: from, p_to: to })); }
   async myTimesheet(date, site) {
