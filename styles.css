@@ -96,6 +96,7 @@ nav.tabs a[aria-current=page]{color:var(--brand-deep);background:light-dark(#fde
 .stat span{font-size:14px;color:var(--mute)}
 .mute{color:var(--mute);font-size:14px}
 .big-time{font-family:"Baloo 2";font-size:clamp(38px,9vw,56px);font-weight:800;line-height:1;white-space:nowrap}
+.punch-day{font-family:"Baloo 2";font-weight:800;font-size:clamp(18px,4.6vw,22px);letter-spacing:.02em;color:var(--brand);margin:6px 0 2px}
 label.f{display:grid;gap:6px;font-weight:700;font-size:14px}
 input,select,textarea{width:100%;border:1.5px solid var(--line);background:var(--bg);border-radius:12px;padding:11px 12px;font-size:16px;min-height:46px}
 textarea{min-height:90px;resize:vertical}

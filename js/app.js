@@ -365,15 +365,61 @@ function punchSite(todays) {
   return (cur || next || todays[todays.length - 1])?.site_id || me.site_id;
 }
 
+// Pointage rattaché au bon service (demande Rahim 2026-12-12) :
+// un service de nuit (ex. 20h → 1h) reste celui de la veille au moment du départ,
+// et l'arrivée n'est possible qu'1 h au plus avant le début du service prévu au planning.
+const PUNCH_AVANCE = 60;
+const minOf = (t) => { const [h, m] = hm(t).split(":").map(Number); return h * 60 + m; };
+const endMinOf = (s) => { const a = minOf(s.debut), b = minOf(s.fin); return b <= a ? b + 1440 : b; };
+const hmOf = (m) => { m = ((m % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+// shifts : mes créneaux de la veille et du jour ; tsY : mes feuilles de la veille.
+async function punchTarget(shifts, tsY) {
+  const d = today(), y = ymd(addDays(new Date(), -1)), now = minOf(nowHM());
+  const byStart = (a, b) => a.debut.localeCompare(b.debut);
+  const todays = shifts.filter((s) => s.work_date === d).sort(byStart);
+  const yest = shifts.filter((s) => s.work_date === y).sort(byStart);
+  // Tant que la fenêtre de pointage du 1er service du jour n'est pas ouverte (ou avant midi sans service), la veille passe d'abord.
+  const veilleOk = todays.length ? now < minOf(todays[0].debut) - PUNCH_AVANCE : now < 12 * 60;
+  const veille = (site, ts) => ({ date: y, site, ts: ts || null, shifts: yest.filter((s) => s.site_id === site) });
+  if (veilleOk) {
+    const open = tsY.find((t) => t.arrivee && !t.depart && !t.valide); // départ de la veille pas encore pointé
+    if (open) return veille(open.site_id, open);
+    const night = yest.filter((s) => endMinOf(s) > 1440 && now < endMinOf(s) - 1440 + 180).pop(); // service de nuit fini il y a moins de 3 h
+    if (night) return veille(night.site_id, tsY.find((t) => t.site_id === night.site_id));
+  }
+  const site = punchSite(todays);
+  return { date: d, site, ts: await api.myTimesheet(d, site), shifts: todays.filter((s) => s.site_id === site) };
+}
+// Peut-on commencer un service maintenant ? after = heure de fin du service précédent (pour « Je reprends »).
+function punchWindow(tg, after) {
+  const rel = minOf(nowHM()) + (tg.date === today() ? 0 : 1440);
+  const cand = (after ? laterShifts(tg, after) : tg.shifts).filter((s) => endMinOf(s) > rel);
+  if (!cand.length) {
+    if (!tg.shifts.length && me.role !== "employe") return { ok: true };
+    return { ok: false, why: tg.shifts.length ? (after ? "Aucun autre service prévu au planning ce jour-là." : "Ton service prévu est déjà terminé : remplis ta feuille d'heures.") : "Aucun service prévu au planning aujourd'hui : demande à ton responsable de t'ajouter." };
+  }
+  const s = cand[0], open = minOf(s.debut) - PUNCH_AVANCE;
+  if (rel >= open) return { ok: true, shift: s };
+  return { ok: false, shift: s, why: `Tu pourras pointer à partir de ${hmOf(open)} (1 h avant ton service de ${hm(s.debut)}).` };
+}
+// Créneaux qui commencent après un départ (un départ après minuit compte pour la nuit, pas pour le matin).
+function laterShifts(tg, after) {
+  const first = tg.shifts.length ? minOf(tg.shifts[0].debut) : 0;
+  const a = minOf(after) + (minOf(after) < first ? 1440 : 0);
+  return tg.shifts.filter((s) => minOf(s.debut) >= a);
+}
+const serviceDu = (date) => `SERVICE DU ${longDate(date).toUpperCase()}`;
+
 async function viewAccueil(main) {
   if (isMgr()) return accueilManager(main);
   const d = today();
-  const [shifts, inbox, news] = await Promise.all([api.myShifts(d, ymd(addDays(new Date(), 14))), api.inbox(), api.news().catch(() => [])]);
-  shifts.sort((a, b) => (a.work_date + a.debut).localeCompare(b.work_date + b.debut));
+  const y = ymd(addDays(new Date(), -1));
+  const [allSh, inbox, news, tsY] = await Promise.all([api.myShifts(y, ymd(addDays(new Date(), 14))), api.inbox(), api.news().catch(() => []), api.myTimesheets(y, y)]);
+  allSh.sort((a, b) => (a.work_date + a.debut).localeCompare(b.work_date + b.debut));
+  const shifts = allSh.filter((s) => s.work_date >= d);
   const todays = shifts.filter((s) => s.work_date === d);
   const next = shifts.find((s) => s.work_date > d);
-  const ps = punchSite(todays);
-  const ts = await api.myTimesheet(d, ps);
+  const tg = await punchTarget(allSh.filter((s) => s.work_date <= d), tsY);
   main.innerHTML = `
     <section class="card hero">
       <p>${esc(longDate(d))}</p>
@@ -383,7 +429,7 @@ async function viewAccueil(main) {
       ${next ? `<p class="mute">Prochain service : ${esc(shortDate(next.work_date))}, ${hm(next.debut)} → ${hm(next.fin)}</p>` : ""}
     </section>
     ${newsCards(news)}
-    ${punchCard(ts, ps)}
+    ${punchCard(tg)}
     <section class="grid2">
       <button class="btn mint" data-act="rq">Faire une demande</button>
       <button class="btn mint" data-act="ab">Demander une absence</button>
@@ -392,30 +438,36 @@ async function viewAccueil(main) {
     ${pushCard()}${installHint()}
     <section class="list"><div class="row between"><h2>Derniers messages</h2><a href="#messages">Tout voir</a></div>
       ${inbox.slice(0, 3).map(msgItem).join("") || `<div class="empty">Aucun message pour l'instant.</div>`}</section>`;
-  actions(main, { ...punchActions(ts, d, ps), rq: requestSheet, ab: absenceSheet, sick: sickSheet, hideinstall: hideInstall, notif: enablePush, ...dispoActions() });
+  actions(main, { ...punchActions(tg), rq: requestSheet, ab: absenceSheet, sick: sickSheet, hideinstall: hideInstall, notif: enablePush, ...dispoActions() });
 }
 
-function punchCard(ts, site) {
-  const open = ts?.pauses?.find((p) => !p.fin);
+function punchCard(tg) {
+  const ts = tg.ts, open = ts?.pauses?.find((p) => !p.fin);
+  const early = (w, label) => `<p class="mute">${esc(w.why)}</p><button class="btn ghost" data-act="${label === "in" ? "in" : "again"}">${label === "in" ? "Je commence mon service" : "Je reprends un autre service"}</button>`;
   let body;
   if (ts?.valide) body = `<p>Feuille validée par ton responsable · ${dur(workedMinutes(ts))}</p>`;
-  else if (!ts?.arrivee) body = `<button class="btn" data-act="in">Je commence mon service</button>`;
-  else if (ts.depart) body = `<p>Terminé à ${hm(ts.depart)} : <b>${dur(workedMinutes(ts))}</b> travaillées. <a href="#heures">Ajouter plats et boissons</a></p>
-    <button class="btn ghost" data-act="again">Je reprends un autre service</button>`;
+  else if (!ts?.arrivee) { const w = punchWindow(tg); body = w.ok ? `<button class="btn" data-act="in">Je commence mon service</button>` : early(w, "in"); }
+  else if (ts.depart) { const w = punchWindow(tg, ts.depart); body = `<p>Terminé à ${hm(ts.depart)} : <b>${dur(workedMinutes(ts))}</b> travaillées. <a href="#heures">Ajouter plats et boissons</a></p>
+    ${w.ok ? `<button class="btn ghost" data-act="again">Je reprends un autre service</button>` : laterShifts(tg, ts.depart).length ? early(w, "again") : ""}`; }
   else if (open) body = `<p>En pause depuis ${hm(open.debut)}</p><button class="btn" data-act="pauseEnd">Fin de pause</button>`;
   else body = `<p>En service depuis ${services(ts).slice(-1)[0]?.[0] || hm(ts.arrivee)}</p><div class="row"><button class="btn ghost" data-act="pause">Début de pause</button><button class="btn" data-act="out">Je termine</button></div>`;
-  return `<section class="card"><div class="row between"><h3>Pointage du jour · ${esc(siteName(site))}</h3><a href="#heures">Ma feuille</a></div>${body}</section>`;
+  const prevu = tg.shifts.map((s) => `${hm(s.debut)} → ${hm(s.fin)}`).join(" · ");
+  return `<section class="card punch"><div class="row between"><h3>Pointage · ${esc(siteName(tg.site))}</h3><a href="#heures">Ma feuille</a></div>
+    <p class="punch-day">${esc(serviceDu(tg.date))}</p>${prevu ? `<p class="mute">Prévu au planning : ${prevu}</p>` : ""}${body}</section>`;
 }
-function punchActions(ts, d, site) {
-  const base = () => ts || { user_id: me.id, site_id: site, work_date: d, arrivee: null, depart: null, pauses: [], coupures: [], aliments: [], plats: 0, boissons: 0, note: "" };
-  const save = async (patch, msg) => { await run(() => api.saveTimesheet({ ...base(), ...patch }), msg); render(); };
+function punchActions(tg) {
+  const ts = tg.ts, du = ` · service du ${longDate(tg.date)}`;
+  const base = () => ts || { user_id: me.id, site_id: tg.site, work_date: tg.date, arrivee: null, depart: null, pauses: [], coupures: [], aliments: [], plats: 0, boissons: 0, note: "" };
+  const save = async (patch, msg) => { await run(() => api.saveTimesheet({ ...base(), ...patch }), msg + du); render(); };
+  // Vérifié au moment du toucher : la page a pu rester ouverte longtemps.
+  const check = (after) => { const w = punchWindow(tg, after); if (!w.ok) toast(w.why); return w.ok; };
   return {
-    in: () => save({ arrivee: nowHM5() }, "Arrivée enregistrée"),
+    in: () => check() && save({ arrivee: nowHM5() }, "Arrivée enregistrée"),
     pause: () => save({ pauses: [...(ts.pauses || []), { debut: nowHM(), fin: "" }] }, "Bonne pause"),
     pauseEnd: () => save({ pauses: ts.pauses.map((p) => (p.fin ? p : { ...p, fin: nowHM() })) }, "Pause terminée"),
     out: () => save({ depart: nowHM5() }, "Départ enregistré"),
     // Deuxième service le même jour : le trou entre les deux devient une coupure (ni travail, ni pause).
-    again: () => save({ coupures: [...(ts.coupures || []), { debut: hm(ts.depart), fin: nowHM5() }], depart: null }, "Nouveau service commencé"),
+    again: () => check(ts.depart) && save({ coupures: [...(ts.coupures || []), { debut: hm(ts.depart), fin: nowHM5() }], depart: null }, "Nouveau service commencé"),
   };
 }
 /* ---------------- Notifications push ---------------- */
@@ -653,7 +705,7 @@ function newsActions(list) {
 async function accueilManager(main) {
   const site = curSite(), d = today();
   const y = ymd(addDays(new Date(), -1));
-  const [sh, ts, ab, rq, mySh, tsOld, sw, shY, news] = await Promise.all([api.shifts(site, d, d), api.timesheets(site, d), api.absences(), api.requests(), api.myShifts(d, d),
+  const [sh, ts, ab, rq, mySh, tsOld, sw, shY, news] = await Promise.all([api.shifts(site, d, d), api.timesheets(site, d), api.absences(), api.requests(), api.myShifts(y, d),
     api.timesheets(site, ymd(addDays(new Date(), -31)), d), api.swaps().catch(() => []), isBoss() ? api.shifts(site, y, y) : [], api.news().catch(() => [])]);
   const inScope = (x) => !site || x.site_id === site;
   const abP = ab.filter((a) => a.statut === "en_attente" && inScope(a) && a.user_id !== me.id);
@@ -663,9 +715,8 @@ async function accueilManager(main) {
   const offToday = ab.filter((a) => ["acceptee", "signalee"].includes(a.statut) && inScope(a) && d >= a.date_debut && d <= a.date_fin);
   const tsOf = (s) => ts.find((t) => t.user_id === s.user_id && t.site_id === s.site_id);
   sh.sort((a, b) => a.debut.localeCompare(b.debut));
-  const ps = punchSite(mySh.sort((a, b) => a.debut.localeCompare(b.debut)));
-  const myTs = me.role === "responsable" || mySh.length ? await api.myTimesheet(d, ps) : null;
-  const showPunch = me.role === "responsable" || mySh.length;
+  const tg = me.role === "responsable" || mySh.length ? await punchTarget(mySh, await api.myTimesheets(y, y)) : null;
+  const showPunch = tg && (me.role === "responsable" || tg.shifts.length || tg.ts);
   main.innerHTML = `
     <section class="card hero">
       <p>${esc(longDate(d))} · ${site ? esc(sites.find((s) => s.id === site)?.nom) : "Les 3 boutiques"}</p>
@@ -698,12 +749,12 @@ async function accueilManager(main) {
         || `<div class="empty">Personne au planning hier.</div>`}
       ${ab.filter((a) => ["acceptee", "signalee"].includes(a.statut) && inScope(a) && y >= a.date_debut && y <= a.date_fin).map((a) => `<div class="shift"><span>${esc(pname(a.user_id))}</span>${tag([ABT[a.type], "no"])}</div>`).join("")}
     </section>`) : ""}
-    ${showPunch ? punchCard(myTs, ps) : ""}
+    ${showPunch ? punchCard(tg) : ""}
     ${installHint()}`;
   if (isBoss()) bindFicheSearch(main);
   bindFolds(main);
   actions(main, { tojour: () => { state.tsMode = "valider"; goTo("#heures"); },
-    general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, notif: enablePush, ...(showPunch ? punchActions(myTs, d, ps) : {}), ...newsActions(news) });
+    general: () => composeSheet("site"), replace: () => composeSheet("libres"), hideinstall: hideInstall, notif: enablePush, ...(showPunch ? punchActions(tg) : {}), ...newsActions(news) });
 }
 
 /* ---------------- Fiche analytique (patrons et administrateur seulement) ---------------- */
@@ -1954,7 +2005,7 @@ const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accu
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-11.5"; // garder identique à version.json
+const APP_VERSION = "2026-12-12.1"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
