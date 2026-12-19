@@ -63,6 +63,25 @@ class SupabaseApi {
   onNotify(cb) { this.listeners.push(cb); }
 
   async sites() { return ok(await this.sb.from("sites").select("*").order("nom")); }
+  // Chiffre d'affaires : la base ne le renvoie qu'aux patrons et à l'administrateur (RLS ca_read). Rien n'est gardé sur le téléphone.
+  async ca(from, to) {
+    const out = [];
+    for (let i = 0; ; i += 1000) {
+      const rows = ok(await this.sb.from("chiffre_affaires").select("*").gte("jour", from).lte("jour", to).order("jour").range(i, i + 999));
+      out.push(...rows); if (rows.length < 1000) return out;
+    }
+  }
+  async saveCa({ site_id, jour, especes, cb, note }) {
+    const r = await this.sb.from("chiffre_affaires").upsert({ site_id, jour, especes, cb, note: note || null }, { onConflict: "site_id,jour" }).select("site_id");
+    ok(r); if (!r.data?.length) throw new Error("Enregistrement refusé");
+  }
+  async removeCa(site_id, jour) { const r = await this.sb.from("chiffre_affaires").delete().eq("site_id", site_id).eq("jour", jour).select("site_id"); ok(r); if (!r.data?.length) throw new Error("Suppression refusée"); }
+  // Mise à jour en direct quand un autre patron enregistre un chiffre.
+  onCa(cb) {
+    if (this.caChan) return;
+    this.caChan = this.sb.channel("ca-" + this.me.id)
+      .on("postgres_changes", { event: "*", schema: "public", table: "chiffre_affaires" }, (p) => cb(p.new && p.new.site_id ? p.new : p.old)).subscribe();
+  }
   // Actualités : la base ne renvoie aux employés que celles en cours de leur boutique (RLS news_read).
   async news() { return ok(await this.sb.from("news").select("*").gt("expires_at", new Date().toISOString()).order("created_at", { ascending: false })); }
   async saveNews(row) {

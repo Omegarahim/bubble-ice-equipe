@@ -4,6 +4,7 @@ import { DemoApi } from "./api-demo.js";
 import { createSupabaseApi } from "./api-supabase.js";
 import { tutoCards, COPILOTE_CARDS } from "./tuto.js";
 import { analyse, siteStats, horairesOf, JOURS, CLEAN_TOLERANCE } from "./analyse.js";
+import { viewCA as caPage } from "./ca.js";
 
 const cfg = window.BUBBLE_CONFIG || {};
 const $app = document.getElementById("app");
@@ -121,6 +122,7 @@ const ICON = {
   messages: '<path d="M4 5h16v11H9l-5 4z"/>',
   demandes: '<path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h5"/>',
   copilote: '<path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M17.8 6.2 19 5M3 21l9-9M12.2 6.2 11 5"/>',
+  ca: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   equipe: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.4 0 4 1.5 4.6 4"/>',
 };
 ICON.settings = `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>`;
@@ -200,6 +202,8 @@ function tabsFor() {
     ? [["accueil", "Accueil"], ["planning", "Planning"], ["heures", "Heures"], ["messages", "Messages"], ["demandes", "Demandes"], ["equipe", "Équipe"]]
     : [["accueil", "Accueil"], ["heures", "Heures"], ["planning", "Planning"], ["messages", "Messages"], ["demandes", "Demandes"]];
   // Copilote autonome : pas dans la barre (7 onglets se chevauchent), bouton sur l'Accueil (demande Rahim).
+  // Chiffre d'affaires : onglet réservé aux patrons et à l'administrateur (demande Rahim 2026-12-19).
+  if (isBoss()) t.push(["ca", "CA"]);
   return t;
 }
 
@@ -215,7 +219,7 @@ function renderShell() {
       <button class="iconbtn" id="settings" aria-label="Paramètres" title="Paramètres">${icon("settings")}</button>
       ${switcher ? `<div style="flex-basis:100%">${switcher}</div>` : ""}
     </header>
-    <nav class="tabs" aria-label="Sections">${tabsFor().map(([k, l]) =>
+    <nav class="tabs${tabsFor().length > 6 ? " t7" : ""}" aria-label="Sections">${tabsFor().map(([k, l]) =>
       `<a href="#${k}" data-tab="${k}">${icon(k)}<span>${l}</span><span class="dot" data-dot="${k}" hidden></span></a>`).join("")}</nav>
     <main id="main"></main>
   </div>`;
@@ -936,6 +940,20 @@ async function viewFiche(main) {
             <td>${r && r.ecart !== null ? `<span style="color:${r.ecart > 0 ? "#E53935" : "#008000"};font-weight:700">${esc(fmtEcart(r.ecart))}</span>` : ""}</td></tr>`; }).join("")}
           </tbody></table></div>` : `<p class="mute">Aucun créneau.</p>`}</article>`; }).join("")}
     </section>`;
+}
+
+/* ---------------- Chiffre d'affaires (patrons et administrateur seulement, chiffres lus en direct dans la base) ---------------- */
+let caLive = false;
+async function viewCA(main) {
+  if (!isBoss()) { location.hash = "#accueil"; return; }
+  // Un autre patron enregistre un chiffre : la page se met à jour pour tout le monde (sauf pendant une saisie).
+  if (!caLive && api.onCa) { caLive = true; api.onCa((r) => {
+    if (view !== "ca" || !isBoss()) return;
+    const f = document.querySelector("#caf"), a = document.activeElement;
+    if (f && a && f.contains(a) && a.tagName === "INPUT" && a.value) { toast(`Nouveau chiffre enregistré pour ${siteName(r?.site_id)}`); return; }
+    render();
+  }); }
+  await caPage(main, { api, me, sites, siteName, siteFilter, state, toast, actions, rerender: () => { if (view === "ca") render(); } });
 }
 
 /* ---------------- Statistiques par site (patrons et administrateur seulement) ---------------- */
@@ -2102,12 +2120,12 @@ async function viewCopilote(main) {
   });
 }
 
-const VIEWS = { copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures: viewHeures, planning: viewPlanning, messages: viewMessages, demandes: viewDemandes, equipe: viewEquipe };
+const VIEWS = { ca: viewCA, copilote: viewCopilote, stats: viewStats, fiche: viewFiche, accueil: viewAccueil, heures: viewHeures, planning: viewPlanning, messages: viewMessages, demandes: viewDemandes, equipe: viewEquipe };
 
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-12.3"; // garder identique à version.json
+const APP_VERSION = "2026-12-19.1"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

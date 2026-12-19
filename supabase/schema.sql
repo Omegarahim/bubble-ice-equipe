@@ -1362,3 +1362,21 @@ language sql security definer set search_path = public as $$
 $$;
 revoke execute on function public.alerte_notif_vue() from public, anon;
 grant execute on function public.alerte_notif_vue() to authenticated;
+
+-- Chiffre d'affaires du jour par boutique (demande Rahim 2026-12-19, v2026-12-19.1) : patrons + admin UNIQUEMENT.
+-- Employés/responsables : aucune ligne visible (RLS) ; anon : aucun droit. Auteur forcé par trigger ca_auteur.
+create table if not exists public.chiffre_affaires (
+  site_id text not null references public.sites(id), jour date not null,
+  especes numeric(10,2) not null default 0 check (especes >= 0 and especes < 1000000),
+  cb numeric(10,2) not null default 0 check (cb >= 0 and cb < 1000000),
+  note text check (char_length(note) <= 300), saisi_par uuid references public.profiles(id), saisi_nom text not null default '',
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now(), primary key (site_id, jour));
+alter table public.chiffre_affaires enable row level security;
+revoke all on public.chiffre_affaires from public, anon;
+create policy ca_read on public.chiffre_affaires for select to authenticated using (public.my_role() in ('patron','admin'));
+create policy ca_insert on public.chiffre_affaires for insert to authenticated with check (public.my_role() in ('patron','admin'));
+create policy ca_update on public.chiffre_affaires for update to authenticated using (public.my_role() in ('patron','admin')) with check (public.my_role() in ('patron','admin'));
+create policy ca_remove on public.chiffre_affaires for delete to authenticated using (public.my_role() in ('patron','admin'));
+grant select, insert, update, delete on public.chiffre_affaires to authenticated;
+-- ca_auteur() : saisi_par = auth.uid(), saisi_nom = prénom, horodatage (voir migration chiffre_affaires).
+alter publication supabase_realtime add table public.chiffre_affaires;

@@ -114,6 +114,30 @@ export class DemoApi {
   notify() { this.listeners.forEach((f) => f()); }
 
   async sites() { return this.db.sites; }
+  // Chiffre d'affaires (démo) : chiffres inventés, patrons et administrateur seulement.
+  caSeed() {
+    if (this.db.ca) return this.db.ca;
+    const rows = [], base = { lille: 1450, roubaix: 1100, lens: 820 }, wk = [1.35, 0.7, 0.75, 0.8, 0.95, 1.3, 1.5];
+    const season = [0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.35, 1.3, 1.05, 0.95, 0.85, 0.95];
+    for (let d = 420; d >= 1; d--) {
+      const dt = addDays(new Date(), -d), j = ymd(dt);
+      for (const s of ["lille", "roubaix", "lens"]) {
+        const t = base[s] * wk[dt.getDay()] * season[dt.getMonth()] * (0.85 + ((d * 7 + s.length * 13) % 30) / 100);
+        const cb = Math.round(t * 0.72 * 100) / 100;
+        rows.push({ site_id: s, jour: j, especes: Math.round((t - cb) * 100) / 100, cb, note: null, saisi_nom: "Noufel", updated_at: dt.toISOString() });
+      }
+    }
+    this.db.ca = rows; this.save(); return rows;
+  }
+  async ca(from, to) { this.guard(["patron", "admin"].includes(this.me.role)); return this.caSeed().filter((r) => r.jour >= from && r.jour <= to).sort((a, b) => a.jour.localeCompare(b.jour)); }
+  async saveCa({ site_id, jour, especes, cb, note }) {
+    this.guard(["patron", "admin"].includes(this.me.role));
+    const rows = this.caSeed(), r = rows.find((x) => x.site_id === site_id && x.jour === jour), v = { especes, cb, note: note || null, saisi_nom: this.me.prenom, updated_at: new Date().toISOString() };
+    if (r) Object.assign(r, v); else rows.push({ site_id, jour, ...v });
+    this.save();
+  }
+  async removeCa(site_id, jour) { this.guard(["patron", "admin"].includes(this.me.role)); this.db.ca = this.caSeed().filter((x) => !(x.site_id === site_id && x.jour === jour)); this.save(); }
+  onCa() {}
   async news() {
     const m = this.me, now = new Date().toISOString(), boss = ["patron", "admin"].includes(m.role);
     return (this.db.news || []).filter((n) => n.expires_at > now && (boss || (n.cible !== "patrons" && (!n.site_id || n.site_id === m.site_id))))
