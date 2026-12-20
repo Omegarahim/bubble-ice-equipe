@@ -1380,3 +1380,8 @@ create policy ca_remove on public.chiffre_affaires for delete to authenticated u
 grant select, insert, update, delete on public.chiffre_affaires to authenticated;
 -- ca_auteur() : saisi_par = auth.uid(), saisi_nom = prénom, horodatage (voir migration chiffre_affaires).
 alter publication supabase_realtime add table public.chiffre_affaires;
+
+-- v2026-12-20.1 (demande Rahim) : CA ouvert aux responsables pour LEUR boutique seulement.
+-- ca_access(site) = patron/admin, ou responsable dont profiles.site_id = site. Policies ca_* modifiées (alter policy) pour l'utiliser.
+-- push_on_ca() (trigger push_ca, insert/update si le total change) : push aux patrons actifs (sauf l'auteur)
+-- « Lens : Ryad a enregistré 1 234,50 € de CA total ce jour. Cliquer pour voir le détail » → #ca/<site>.

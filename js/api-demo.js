@@ -129,14 +129,16 @@ export class DemoApi {
     }
     this.db.ca = rows; this.save(); return rows;
   }
-  async ca(from, to) { this.guard(["patron", "admin"].includes(this.me.role)); return this.caSeed().filter((r) => r.jour >= from && r.jour <= to).sort((a, b) => a.jour.localeCompare(b.jour)); }
+  caOk(site) { const m = this.me; return ["patron", "admin"].includes(m.role) || (m.role === "responsable" && (!site || site === m.site_id)); }
+  async ca(from, to) { this.guard(this.caOk()); const m = this.me, own = m.role === "responsable" ? m.site_id : null;
+    return this.caSeed().filter((r) => r.jour >= from && r.jour <= to && (!own || r.site_id === own)).sort((a, b) => a.jour.localeCompare(b.jour)); }
   async saveCa({ site_id, jour, especes, cb, note }) {
-    this.guard(["patron", "admin"].includes(this.me.role));
+    this.guard(this.caOk(site_id));
     const rows = this.caSeed(), r = rows.find((x) => x.site_id === site_id && x.jour === jour), v = { especes, cb, note: note || null, saisi_nom: this.me.prenom, updated_at: new Date().toISOString() };
     if (r) Object.assign(r, v); else rows.push({ site_id, jour, ...v });
     this.save();
   }
-  async removeCa(site_id, jour) { this.guard(["patron", "admin"].includes(this.me.role)); this.db.ca = this.caSeed().filter((x) => !(x.site_id === site_id && x.jour === jour)); this.save(); }
+  async removeCa(site_id, jour) { this.guard(this.caOk(site_id)); this.db.ca = this.caSeed().filter((x) => !(x.site_id === site_id && x.jour === jour)); this.save(); }
   onCa() {}
   async news() {
     const m = this.me, now = new Date().toISOString(), boss = ["patron", "admin"].includes(m.role);
