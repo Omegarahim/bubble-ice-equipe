@@ -203,7 +203,8 @@ function tabsFor() {
     : [["accueil", "Accueil"], ["heures", "Heures"], ["planning", "Planning"], ["messages", "Messages"], ["demandes", "Demandes"]];
   // Copilote autonome : pas dans la barre (7 onglets se chevauchent), bouton sur l'Accueil (demande Rahim).
   // Chiffre d'affaires : onglet réservé aux patrons et à l'administrateur (demande Rahim 2026-12-19).
-  if (isBoss()) t.push(["ca", "CA"]);
+  // Responsables (demande Rahim 2026-12-20) : leur boutique uniquement, sans vue globale.
+  if (isBoss() || (me?.role === "responsable" && me.site_id)) t.push(["ca", "CA"]);
   return t;
 }
 
@@ -248,6 +249,8 @@ function route() {
   if (sub) {
     if (h === "messages" && ["envoyer", "envoyes", "recus"].includes(sub)) state.msgTab = sub;
     if (h === "demandes" && ["traiter", "historique", "moi"].includes(sub)) state.dmTab = sub;
+    // Notification « CA enregistré » : ouvre l'onglet CA sur la boutique concernée (patrons).
+    if (h === "ca" && isBoss() && sites.some((x) => x.id === sub)) { siteFilter = sub; state.caSite = sub; document.querySelectorAll("#sites button").forEach((x) => x.setAttribute("aria-pressed", x.dataset.site === sub)); }
     history.replaceState(null, "", "#" + h);
   }
   view = tabsFor().some(([k]) => k === h) ? h : tabsFor()[0][0];
@@ -945,15 +948,16 @@ async function viewFiche(main) {
 /* ---------------- Chiffre d'affaires (patrons et administrateur seulement, chiffres lus en direct dans la base) ---------------- */
 let caLive = false;
 async function viewCA(main) {
-  if (!isBoss()) { location.hash = "#accueil"; return; }
+  const own = me.role === "responsable" ? me.site_id : null;
+  if (!isBoss() && !own) { location.hash = "#accueil"; return; }
   // Un autre patron enregistre un chiffre : la page se met à jour pour tout le monde (sauf pendant une saisie).
   if (!caLive && api.onCa) { caLive = true; api.onCa((r) => {
-    if (view !== "ca" || !isBoss()) return;
+    if (view !== "ca") return;
     const f = document.querySelector("#caf"), a = document.activeElement;
     if (f && a && f.contains(a) && a.tagName === "INPUT" && a.value) { toast(`Nouveau chiffre enregistré pour ${siteName(r?.site_id)}`); return; }
     render();
   }); }
-  await caPage(main, { api, me, sites, siteName, siteFilter, state, toast, actions, rerender: () => { if (view === "ca") render(); } });
+  await caPage(main, { api, me, sites, siteName, siteFilter: own || siteFilter, own, state, toast, actions, rerender: () => { if (view === "ca") render(); } });
 }
 
 /* ---------------- Statistiques par site (patrons et administrateur seulement) ---------------- */
@@ -2125,7 +2129,7 @@ const VIEWS = { ca: viewCA, copilote: viewCopilote, stats: viewStats, fiche: vie
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-19.1"; // garder identique à version.json
+const APP_VERSION = "2026-12-20.1"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

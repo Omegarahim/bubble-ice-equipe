@@ -123,12 +123,13 @@ function chartSvg(bars, keys, W, mode) {
 
 /* ---------------- Page ---------------- */
 export async function viewCA(main, ctx) {
-  const { api, sites, siteName, siteFilter, state, toast, me } = ctx;
-  const order = ORDER.filter((id) => sites.some((s) => s.id === id)).concat(sites.map((s) => s.id).filter((id) => !ORDER.includes(id)));
+  const { api, sites, siteName, siteFilter, state, toast, me, own } = ctx;
+  // Responsable : uniquement sa boutique (la base ne lui renvoie de toute façon que celle-ci).
+  const order = own ? [own] : ORDER.filter((id) => sites.some((s) => s.id === id)).concat(sites.map((s) => s.id).filter((id) => !ORDER.includes(id)));
   const site = siteFilter && order.includes(siteFilter) ? siteFilter : null, keys = site ? [site] : order;
   const bd = businessDay();
   state.caMode ||= "semaine"; state.caWeek ||= ymd(mondayOf(parseYmd(bd))); state.caMonth ||= bd.slice(0, 7); state.caYear ||= +bd.slice(0, 4);
-  state.caDate ||= bd; state.caSite = site || state.caSite || order[0];
+  state.caDate ||= bd; state.caSite = site || (order.includes(state.caSite) ? state.caSite : order[0]);
   const y0 = Math.min(+bd.slice(0, 4), state.caYear, +state.caWeek.slice(0, 4), +state.caMonth.slice(0, 4)) - 1;
   const rows = await api.ca(`${y0}-01-01`, `${Math.max(+bd.slice(0, 4), state.caYear)}-12-31`);
   const st = caStats(rows, site, bd);
@@ -158,14 +159,14 @@ export async function viewCA(main, ctx) {
   const status = order.map((sid) => { const r = entry(sid, state.caDate); return `<button type="button" class="chip ca-st${r ? " ok" : ""}" data-act="casite" data-s="${sid}" aria-pressed="${sid === state.caSite}">${r ? "✓" : "○"} ${esc(siteName(sid))}${r ? ` · ${esc(euro(+r.especes + +r.cb))}` : " · à saisir"}</button>`; }).join("");
 
   main.innerHTML = `<h1>Chiffre d'affaires</h1>
-    <p class="mute">🔒 Visible uniquement par les patrons et l'administrateur. ${site ? `Boutique : <b>${esc(siteName(site))}</b>.` : "Toutes les boutiques."} Change de boutique avec les boutons du haut.</p>
+    <p class="mute">${own ? `🔒 Boutique de ${esc(siteName(own))} uniquement. Les patrons sont prévenus à chaque chiffre enregistré.` : `🔒 Visible uniquement par les patrons, l'administrateur et chaque responsable pour sa boutique. ${site ? `Boutique : <b>${esc(siteName(site))}</b>.` : "Toutes les boutiques."} Change de boutique avec les boutons du haut.`}</p>
 
     <section class="card ca-form-card">
       <h2 style="margin:0">Saisir le chiffre du jour</h2>
       <div class="chips">${status}</div>
       <form id="caf" class="list" autocomplete="off">
         <div class="ca-row2">
-          <label class="f">Boutique<select name="site_id">${order.map((sid) => `<option value="${sid}" ${sid === state.caSite ? "selected" : ""}>${esc(siteName(sid))}</option>`).join("")}</select></label>
+          <label class="f">Boutique<select name="site_id" ${own ? "disabled" : ""}>${order.map((sid) => `<option value="${sid}" ${sid === state.caSite ? "selected" : ""}>${esc(siteName(sid))}</option>`).join("")}</select></label>
           <label class="f">Journée<input type="date" name="jour" value="${esc(state.caDate)}" max="${esc(ymd(addDays(new Date(), 1)))}" required></label>
         </div>
         <div class="ca-row2">
@@ -226,7 +227,7 @@ export async function viewCA(main, ctx) {
     if (isNaN(especes) || isNaN(cb) || especes < 0 || cb < 0) return toast("Montant invalide (ex. 1250,50)");
     if (especes + cb === 0) return toast("Indique au moins un montant");
     if (f.jour.value > ymd(addDays(new Date(), 1))) return toast("Date dans le futur");
-    try { await api.saveCa({ site_id: f.site_id.value, jour: f.jour.value, especes, cb }); toast(`Enregistré : ${euroC(especes + cb)} pour ${siteName(f.site_id.value)}`); ctx.rerender(); }
+    try { await api.saveCa({ site_id: own || f.site_id.value, jour: f.jour.value, especes, cb }); toast(`Enregistré : ${euroC(especes + cb)} pour ${siteName(f.site_id.value)}`); ctx.rerender(); }
     catch (err) { toast(err.message || "Erreur"); }
   };
   // Info-bulle au toucher / survol des barres.
