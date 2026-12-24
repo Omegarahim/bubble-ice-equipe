@@ -94,31 +94,43 @@ function chartData(mode, rows, site, st, cur) {
 
 const niceMax = (v) => { if (v <= 0) return 100; const p = 10 ** Math.floor(Math.log10(v)), f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };
 
+// Courbes « comme à la bourse » (demande Rahim 2026-12-24) : une ligne par boutique, couleur fixe par boutique.
+// Jour non saisi = trou dans la courbe (jamais compté comme 0).
 function chartSvg(bars, keys, W, mode) {
-  const H = 230, L = 46, R = 8, T = 18, B = 26, pw = W - L - R, ph = H - T - B;
-  const tot = (b) => keys.reduce((a, k) => a + (b.per[k] || 0), 0);
-  const raw = Math.max(0, ...bars.map(tot)) * 1.08, step = niceMax(raw / 4), nT = Math.max(1, Math.ceil(raw / step)), max = step * nT, sc = (v) => (v / max) * ph;
-  const slot = pw / bars.length, bw = Math.max(3, Math.min(42, slot - (bars.length > 20 ? 2 : 8)));
-  const best = bars.reduce((b, x, i) => (tot(x) > (b === null ? 0 : tot(bars[b])) ? i : b), null);
-  let g = "";
-  for (let i = 0; i <= nT; i++) { const v = step * i, yy = T + ph - sc(v);
+  const H = 240, L = 46, R = 14, T = 20, B = 26, pw = W - L - R, ph = H - T - B;
+  const val = (b, k) => (b.d && b.per[k] > 0 ? b.per[k] : null);
+  const all = bars.flatMap((b) => keys.map((k) => val(b, k))).filter((v) => v !== null);
+  const raw = Math.max(0, ...all) * 1.1, step = niceMax(raw / 4), nT = Math.max(1, Math.ceil(raw / step)), max = step * nT, sc = (v) => (v / max) * ph;
+  const slot = pw / bars.length, X = (i) => L + slot * i + slot / 2, Y = (v) => T + ph - sc(v);
+  const col = (k) => (keys.length > 1 && COLOR[k] ? COLOR[k] : ONE);
+  const fewPts = bars.length <= 12;
+  let g = `<defs><linearGradient id="caFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:${ONE};stop-opacity:.28"/><stop offset="1" style="stop-color:${ONE};stop-opacity:0"/></linearGradient></defs>`;
+  for (let i = 0; i <= nT; i++) { const v = step * i, yy = Y(v);
     g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" class="ca-grid${i ? "" : " base"}"/><text x="${L - 6}" y="${yy + 4}" text-anchor="end" class="ca-ax">${esc(short(v))}</text>`; }
-  bars.forEach((b, i) => {
-    const cx = L + slot * i + slot / 2, x = cx - bw / 2; let base = T + ph;
-    const segs = keys.filter((k) => b.per[k] > 0);
-    segs.forEach((k, si) => {
-      const h = sc(b.per[k]), top = si === segs.length - 1, gap = top ? 0 : Math.min(2, h / 2), hh = Math.max(0, h - gap), y0 = base - hh, rr = top ? Math.min(4, bw / 2, hh) : 0;
-      g += rr ? `<path d="M${x},${base} V${y0 + rr} Q${x},${y0} ${x + rr},${y0} H${x + bw - rr} Q${x + bw},${y0} ${x + bw},${y0 + rr} V${base} Z" style="fill:${COLOR[k] && keys.length > 1 ? COLOR[k] : ONE}"/>`
-        : `<rect x="${x}" y="${y0}" width="${bw}" height="${hh}" style="fill:${COLOR[k] && keys.length > 1 ? COLOR[k] : ONE}"/>`;
-      base -= h;
-    });
-    if (b.x) g += `<text x="${cx}" y="${H - 8}" text-anchor="middle" class="ca-ax${b.today ? " now" : ""}">${esc(b.x)}</text>`;
-    // Étiquettes choisies : la meilleure barre (et toutes en mode « jour moyen », 7 barres seulement).
-    if (tot(b) > 0 && (mode === "jours" || i === best) && !(mode === "mois" && bars.length > 20 && i !== best))
-      g += `<text x="${cx}" y="${T + ph - sc(tot(b)) - 5}" text-anchor="middle" class="ca-val${i === best ? " best" : ""}">${esc(short(tot(b)))}</text>`;
-    g += `<rect class="ca-hit" data-i="${i}" x="${L + slot * i}" y="${T}" width="${slot}" height="${ph + B}" fill="transparent"/>`;
-  });
-  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Graphique du chiffre d'affaires">${g}</svg>`;
+  // Mois de l'année : initiale seule quand la place manque (téléphone).
+  bars.forEach((b, i) => { const lbl = mode === "annee" && slot < 34 ? b.x[0].toUpperCase() : b.x;
+    if (lbl) g += `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" class="ca-ax${b.today ? " now" : ""}">${esc(lbl)}</text>`; });
+  g += `<line class="ca-cross" x1="0" x2="0" y1="${T}" y2="${T + ph}" visibility="hidden"/>`;
+  for (const k of keys) {
+    // Morceaux continus de la courbe (coupés aux jours non saisis).
+    const runs = []; let cur = [];
+    bars.forEach((b, i) => { const v = val(b, k); if (v === null) { if (cur.length) runs.push(cur); cur = []; } else cur.push([X(i), Y(v)]); });
+    if (cur.length) runs.push(cur);
+    for (const r of runs) {
+      const d = r.map(([x, y], j) => `${j ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+      if (keys.length === 1 && r.length > 1) g += `<path d="${d} L${r[r.length - 1][0].toFixed(1)},${T + ph} L${r[0][0].toFixed(1)},${T + ph} Z" fill="url(#caFill)"/>`;
+      g += r.length > 1 ? `<path d="${d}" class="ca-line" style="stroke:${col(k)}"/>` : "";
+    }
+    bars.forEach((b, i) => { const v = val(b, k); if (v === null) return;
+      const lone = !bars[i - 1] || val(bars[i - 1], k) === null ? !bars[i + 1] || val(bars[i + 1], k) === null : false;
+      g += `<circle class="ca-dot${fewPts || lone ? " show" : ""}" data-i="${i}" cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" style="fill:${col(k)}"/>`; });
+  }
+  // Étiquette choisie : le point le plus haut (et les 7 valeurs en « jour moyen » quand une seule boutique).
+  let best = null; bars.forEach((b, i) => keys.forEach((k) => { const v = val(b, k); if (v !== null && (!best || v > best.v)) best = { i, k, v }; }));
+  if (keys.length === 1 && mode === "jours") bars.forEach((b, i) => { const v = val(b, keys[0]); if (v !== null) g += `<text x="${X(i)}" y="${Y(v) - 9}" text-anchor="middle" class="ca-val${best && best.i === i ? " best" : ""}">${esc(short(v))}</text>`; });
+  else if (best) g += `<text x="${Math.min(W - R - 18, Math.max(L + 18, X(best.i)))}" y="${Y(best.v) - 9}" text-anchor="middle" class="ca-val best">${esc(short(best.v))}</text>`;
+  bars.forEach((b, i) => { g += `<rect class="ca-hit" data-i="${i}" data-cx="${X(i).toFixed(1)}" x="${L + slot * i}" y="${T}" width="${slot}" height="${ph + B}" fill="transparent"/>`; });
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Courbes du chiffre d'affaires">${g}</svg>`;
 }
 
 /* ---------------- Page ---------------- */
@@ -240,12 +252,15 @@ export async function viewCA(main, ctx) {
       : [`<b>${esc(b.full[0].toUpperCase() + b.full.slice(1))}</b>`, "Pas encore saisi"];
     tip.innerHTML = lines.join("<br>"); tip.hidden = false;
     const r = el.getBoundingClientRect(), cr = chart.getBoundingClientRect(), tw = tip.offsetWidth;
-    tip.style.left = Math.max(0, Math.min(cr.width - tw, r.left - cr.left + r.width / 2 - tw / 2)) + "px"; tip.style.top = "0px";
-    chart.querySelectorAll(".ca-hit").forEach((h) => h.classList.toggle("on", h === el));
+    // Bulle à côté du curseur (à gauche si le point est à droite), pour ne pas cacher la courbe touchée.
+    const px = r.left - cr.left + r.width / 2;
+    tip.style.left = Math.max(0, Math.min(cr.width - tw, px > cr.width / 2 ? px - tw - 12 : px + 12)) + "px"; tip.style.top = "0px";
+    const cr2 = chart.querySelector(".ca-cross"); if (cr2) { cr2.setAttribute("x1", el.dataset.cx); cr2.setAttribute("x2", el.dataset.cx); cr2.setAttribute("visibility", "visible"); }
+    chart.querySelectorAll(".ca-dot").forEach((c) => c.classList.toggle("on", c.dataset.i === el.dataset.i));
   };
   chart?.addEventListener("pointerover", (e) => { const h = e.target.closest(".ca-hit"); if (h) show(h); });
   chart?.addEventListener("click", (e) => { const h = e.target.closest(".ca-hit"); if (h) show(h); });
-  chart?.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") { tip.hidden = true; chart.querySelectorAll(".ca-hit.on").forEach((h) => h.classList.remove("on")); } });
+  chart?.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") { tip.hidden = true; chart.querySelector(".ca-cross")?.setAttribute("visibility", "hidden"); chart.querySelectorAll(".ca-dot.on").forEach((c) => c.classList.remove("on")); } });
 
   const shift = (dir) => {
     if (mode === "semaine") state.caWeek = ymd(addDays(parseYmd(state.caWeek), 7 * dir));
