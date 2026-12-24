@@ -2157,7 +2157,7 @@ const VIEWS = { ca: viewCA, copilote: viewCopilote, stats: viewStats, fiche: vie
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-24.1"; // garder identique à version.json
+const APP_VERSION = "2026-12-24.2"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
