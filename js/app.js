@@ -1106,6 +1106,14 @@ const sumTs = (list) => list.reduce((r, t) => ({ jours: r.jours + 1, pres: r.pre
   pause: r.pause + pauseMinutes(t.pauses), plats: r.plats + (t.plats || 0), boissons: r.boissons + (t.boissons || 0), val: r.val + (t.valide ? 1 : 0) }),
   { jours: 0, pres: 0, trav: 0, pause: 0, plats: 0, boissons: 0, val: 0 });
 
+// Congés, absences et arrêts maladie dans les PDF (demande de Noufel via le Copilote #10).
+// Jours comptés = jours du calendrier de l'absence compris dans la période [from, to].
+const absDays = (a, from, to) => { const d1 = a.date_debut > from ? a.date_debut : from, d2 = a.date_fin < to ? a.date_fin : to;
+  return d1 > d2 ? 0 : Math.round((parseYmd(d2) - parseYmd(d1)) / 864e5) + 1; };
+const absTotals = (list, from, to) => list.reduce((r, a) => (r[a.type] = (r[a.type] || 0) + absDays(a, from, to), r), {});
+const ABS_HEAD = ["Type", "Du", "Au", "Jours", "Statut", "Motif"];
+const absRow = (a, from, to) => [ABT[a.type] || a.type, shortDate(a.date_debut), shortDate(a.date_fin), absDays(a, from, to), a.type === "maladie" ? "Transmis" : "Acceptée", a.motif || ""];
+
 // Export PDF (jsPDF chargé seulement au moment de l'export).
 const loadScript = (src) => new Promise((ok, ko) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
 async function exportPdf(title, sections, filename) {
@@ -1240,12 +1248,16 @@ async function heuresEquipe(main, seg, nav) {
     val: async (b) => { await run(() => api.validateTimesheet(b.dataset.id, true), "Validée"); render(); },
     unval: async (b) => { await run(() => api.validateTimesheet(b.dataset.id, false)); render(); },
     valall: async () => { for (const t of ts.filter((x) => !x.valide && x.depart)) await api.validateTimesheet(t.id, true); toast("Feuilles validées : les employés ne peuvent plus les modifier"); render(); },
-    pdf: () => exportPdf(`Feuille d'heures du ${numDate(d)}`, list.map((sid) => ({
+    pdf: async () => { const off = (await api.absencesRange(d, d).catch(() => [])).filter((a) => list.includes(a.site_id));
+      return exportPdf(`Feuille d'heures du ${numDate(d)}`, [...list.map((sid) => ({
       name: sites.find((s) => s.id === sid)?.nom || siteName(sid),
       head: ["Employé", "Prévu", "Arrivée", "Départ", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validée"],
       rows: sheetFor(sid).map(({ id, t, all }) => [pname(id), all.map((x) => `${hm(x.debut)}-${hm(x.fin)}`).join(" / ") || "-", t ? services(t).map((x) => x[0]).join(" / ") || "-" : "non remplie", t ? services(t).map((x) => x[1] || "...").join(" / ") || "-" : "-",
         t ? dur(presenceMinutes(t)) : "-", t ? dur(workedMinutes(t)) : "-", t ? dur(pauseMinutes(t.pauses)) : "-", t ? t.plats || 0 : "-", t ? t.boissons || 0 : "-", t?.valide ? "oui" : "non"]),
-    })).filter((s) => s.rows.length), `heures-${d}.pdf`).catch(() => toast("Export PDF impossible")),
+    })).filter((s) => s.rows.length),
+      ...(off.length ? [{ name: "Congés, absences et arrêts maladie ce jour-là", head: ["Employé", "Boutique", "Type", "Du", "Au", "Motif"],
+        rows: off.sort((a, b) => pname(a.user_id).localeCompare(pname(b.user_id))).map((a) => [pname(a.user_id), siteName(a.site_id), ABT[a.type] || a.type, shortDate(a.date_debut), shortDate(a.date_fin), a.motif || ""]) }] : [])],
+      `heures-${d}.pdf`).catch(() => toast("Export PDF impossible")); },
     edit: (b) => editTsSheet(b.dataset.u, b.dataset.s, d, ts.find((x) => x.user_id === b.dataset.u && x.site_id === b.dataset.s)),
     fillfor: () => fillForSheet(d),
     dayall: () => { state.dayUser = null; render(); },
@@ -1306,6 +1318,7 @@ async function heuresMois(main, seg, nav) {
   const all = await api.timesheets(null, from, to); // toutes les boutiques visibles : la feuille d'un employé les regroupe
   const ts = site ? all.filter((t) => t.site_id === site) : all;
   const list = site ? [site] : sites.map((s) => s.id);
+  const absAll = await api.absencesRange(from, to).catch(() => []); // congés, absences, arrêts maladie du mois (Copilote #10)
   const monthLabel = (v) => { const [a, b] = v.split("-").map(Number); const l = new Date(a, b - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" }); return l.charAt(0).toUpperCase() + l.slice(1); };
   const label = monthLabel(state.month);
   const shopName = (sid) => sites.find((s) => s.id === sid)?.nom || siteName(sid);
@@ -1332,6 +1345,9 @@ async function heuresMois(main, seg, nav) {
     const mine = all.filter((t) => t.user_id === emp).sort((a, b) => a.work_date.localeCompare(b.work_date));
     const bySite = [...new Set(mine.map((t) => t.site_id))].sort((a, b) => sites.findIndex((s) => s.id === a) - sites.findIndex((s) => s.id === b));
     const tot = sumTs(mine);
+    const myAbs = absAll.filter((a) => a.user_id === emp).sort((a, b) => a.date_debut.localeCompare(b.date_debut));
+    const absT = absTotals(myAbs, from, to);
+    const absSum = Object.keys(ABT).map((k) => `${ABT[k]} : ${absT[k] || 0} j`).join(" · ");
     const table = (rows, foot) => `<table class="data stack"><thead><tr>${dayHead.map((h, i) => `<th class="${i > 2 ? "num" : ""}">${h}</th>`).join("")}</tr></thead><tbody>
       ${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${i > 2 ? "num" : ""}">${esc(c)}</td>`).join("")}</tr>`).join("")}
       ${foot ? `<tr class="subtotal">${foot.map((c, i) => `<td class="${i > 2 ? "num" : ""}" data-l="${["", "Jours", "", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validées"][i]}">${c === "" ? "" : `<b>${esc(c)}</b>`}</td>`).join("")}</tr>` : ""}</tbody></table>`;
@@ -1348,11 +1364,18 @@ async function heuresMois(main, seg, nav) {
         <div class="stat"><b>${tot.plats}</b><span>plat(s)</span></div>
         <div class="stat"><b>${tot.boissons}</b><span>boisson(s)</span></div>
       </div>
+      <h3 style="margin-top:14px">Congés, absences et arrêts maladie</h3>
+      ${myAbs.length ? `<table class="data stack"><thead><tr>${ABS_HEAD.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>
+        ${myAbs.map((a) => `<tr>${absRow(a, from, to).map((c, i) => `<td data-l="${ABS_HEAD[i]}">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>
+        <p class="mute">${esc(absSum)} (jours du calendrier compris dans ce mois)</p>` : `<p class="mute">Aucun congé, absence ou arrêt maladie ce mois-ci.</p>`}
       ${me.role === "responsable" ? `<p class="mute">Tu vois les journées faites dans ta boutique.</p>` : ""}</section>`;
     empPdf = () => exportPdf(`Feuille d'heures : ${pname(emp)} - ${label}`, [
       ...bySite.map((sid) => { const l = mine.filter((t) => t.site_id === sid); return { name: shopName(sid), head: dayHead, rows: l.map(dayCells), foot: sumCells(`Total ${siteName(sid)}`, sumTs(l)) }; }),
       { name: "Total tous sites confondus", head: ["", "Jours", "Sur place", "Travail", "Pause", "Plats", "Boissons", "Validées"],
         rows: [["Total", tot.jours, dur(tot.pres), dur(tot.trav), dur(tot.pause), tot.plats, tot.boissons, `${tot.val}/${tot.jours}`]] },
+      { name: "Congés, absences et arrêts maladie", head: ABS_HEAD,
+        rows: myAbs.length ? myAbs.map((a) => absRow(a, from, to)) : [["Aucun ce mois-ci", "", "", "", "", ""]],
+        foot: myAbs.length ? ["Total du mois", absSum, "", "", "", ""] : undefined },
     ], `heures-${pname(emp).replace(/\s+/g, "-")}-${state.month}.pdf`).catch(() => toast("Export PDF impossible"));
   }
 
@@ -1381,7 +1404,12 @@ async function heuresMois(main, seg, nav) {
     emppdf: () => empPdf?.(),
     empval: async () => { await run(async () => { for (const t of all.filter((x) => x.user_id === emp && !x.valide && x.depart)) await api.validateTimesheet(t.id, true); }, "Journées validées"); render(); },
     pdf: () => exportPdf(`Résumé des heures : ${label}`, list.map((sid) => { const rows = sheetFor(sid);
-      return { name: shopName(sid), head, rows: rows.map(cells) }; }).filter((s) => s.rows.length),
+      return { name: shopName(sid), head, rows: rows.map(cells) }; }).filter((s) => s.rows.length).concat((() => {
+        const by = {}; absAll.filter((a) => list.includes(a.site_id)).forEach((a) => (by[a.user_id] ||= []).push(a));
+        const rows = Object.entries(by).sort((a, b) => pname(a[0]).localeCompare(pname(b[0]))).map(([id, l]) => { const t = absTotals(l, from, to);
+          return [pname(id), siteName(l[0].site_id), `${t.conge || 0} j`, `${t.absence || 0} j`, `${t.maladie || 0} j`]; });
+        return rows.length ? [{ name: "Congés, absences et arrêts maladie du mois", head: ["Employé", "Boutique", "Congés", "Absences", "Arrêts maladie"], rows }] : [];
+      })()),
       `heures-${state.month}.pdf`).catch(() => toast("Export PDF impossible")),
     dl: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" })); a.download = `heures-${state.month}.csv`; a.click(); },
     copy: async () => { try { await navigator.clipboard.writeText(csv.replaceAll(";", "\t")); toast("Copié, colle-le dans Excel"); } catch { toast("Copie impossible"); } },
@@ -2129,7 +2157,7 @@ const VIEWS = { ca: viewCA, copilote: viewCopilote, stats: viewStats, fiche: vie
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-20.1"; // garder identique à version.json
+const APP_VERSION = "2026-12-24.1"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;

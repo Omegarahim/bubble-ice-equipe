@@ -190,6 +190,7 @@ class SupabaseApi {
   async createRequest(r) { ok(await this.sb.from("requests").insert({ ...r, user_id: this.me.id, site_id: this.me.site_id })); }
   async answerRequest(id, statut, reponse) { ok(await this.sb.rpc("answer_request", { p_id: id, p_statut: statut, p_reponse: reponse || "" })); }
 
+  async absencesRange(from, to) { return ok(await this.sb.from("absences").select("*").in("statut", ["acceptee", "signalee"]).lte("date_debut", to).gte("date_fin", from)); }
   async absences() { return ok(await this.sb.from("absences").select("*").order("created_at", { ascending: false }).limit(200)); }
   async createAbsence(a) {
     ok(await this.sb.from("absences").insert({ ...a, user_id: this.me.id, site_id: this.me.site_id, statut: a.type === "maladie" ? "signalee" : "en_attente" }));

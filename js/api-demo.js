@@ -336,6 +336,7 @@ export class DemoApi {
   }
 
   // Absences
+  async absencesRange(from, to) { return (await this.absences()).filter((a) => ["acceptee", "signalee"].includes(a.statut) && a.date_debut <= to && a.date_fin >= from); }
   async absences() {
     return this.db.absences.filter((a) => a.user_id === this.me.id || this.manages(a.site_id)).sort((a, b) => b.created_at.localeCompare(a.created_at));
   }
