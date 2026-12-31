@@ -1824,6 +1824,11 @@ async function viewMessages(main) {
     return `<article class="item"><div class="row between"><h3>${esc(m.titre)}</h3>${tag([{ general: "Équipe", individuel: "Individuel", dispo: "Remplacement" }[m.kind] || m.kind, "info"])}</div>
       ${m.corps ? `<p class="pre">${esc(m.corps)}</p>` : ""}
       <p class="meta">${esc(ago(m.created_at))} · ${r.length} destinataire(s) · ${lus} lu(s)${m.kind === "individuel" && r[0] ? " · pour " + r.map((x) => esc(who(x.user_id))).join(", ") : ""}</p>
+      ${r.length > 1 ? (() => { // Qui a lu / qui n'a pas lu (demande de Séphora via le Copilote #11)
+        const byName = (a, b) => who(a.user_id).localeCompare(who(b.user_id)), lu = r.filter((x) => x.read_at).sort(byName), pas = r.filter((x) => !x.read_at).sort(byName);
+        return `<details class="readers"><summary>Voir qui l'a lu</summary>
+          <p><b>Lu (${lu.length})</b> : ${lu.map((x) => `${esc(who(x.user_id))} <span class="mute">(${esc(ago(x.read_at))})</span>`).join(", ") || "<span class='mute'>personne pour l'instant</span>"}</p>
+          <p><b>Pas encore lu (${pas.length})</b> : ${pas.map((x) => esc(who(x.user_id))).join(", ") || "<span class='mute'>tout le monde l'a lu</span>"}</p></details>`; })() : ""}
       ${m.kind === "dispo" ? (m.pourvu_par ? `<p>${tag([`Pourvu : ${pname(m.pourvu_par)}`, "ok"])}</p>`
         : `<p><b>Disponibles${m.ref_date ? " le " + esc(shortDate(m.ref_date)) : ""} :</b> ${oui.length ? "" : "<span class='mute'>pas encore de réponse positive</span>"}</p>
           ${oui.map((x) => `<div class="shift"><span>${esc(pname(x.user_id))}</span>${isMgr() ? `<button class="btn small" data-act="dconf" data-id="${m.id}" data-u="${x.user_id}">Confirmer</button>` : ""}</div>`).join("")}`) : ""}
@@ -2157,7 +2162,7 @@ const VIEWS = { ca: viewCA, copilote: viewCopilote, stats: viewStats, fiche: vie
 /* ---------------- Mise à jour automatique ----------------
    À chaque ouverture et à chaque retour au premier plan, l'appli demande la version en ligne (version.json).
    Si elle diffère de la version chargée, elle se recharge toute seule (une seule tentative par version). */
-const APP_VERSION = "2026-12-24.2"; // garder identique à version.json
+const APP_VERSION = "2026-12-31.1"; // garder identique à version.json
 let swReg = null, pendingVersion = null;
 // Saisie en cours : un formulaire ouvert, un champ actif ou un champ modifié sur la page.
 let typing = false;
